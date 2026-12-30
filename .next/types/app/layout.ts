@@ -1,4 +1,4 @@
-// File: C:\Users\HomePc\Desktop\proy\play-m3u\app\layout.tsx
+// File: /run/media/server/Nuevo vol/proy Ogre/m3u/playList-M3U-/app/layout.tsx
 import * as entry from '../../../app/layout.js'
 import type { ResolvingMetadata, ResolvingViewport } from 'next/dist/lib/metadata/types/metadata-interface.js'
 

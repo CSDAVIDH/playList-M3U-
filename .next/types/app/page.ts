@@ -1,4 +1,4 @@
-// File: C:\Users\HomePc\Desktop\proy\play-m3u\app\page.tsx
+// File: /run/media/server/Nuevo vol/proy Ogre/m3u/playList-M3U-/app/page.tsx
 import * as entry from '../../../app/page.js'
 import type { ResolvingMetadata, ResolvingViewport } from 'next/dist/lib/metadata/types/metadata-interface.js'
 

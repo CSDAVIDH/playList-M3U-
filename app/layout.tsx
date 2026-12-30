@@ -1,8 +1,8 @@
 import '../styles/globals.css';
 
 export const metadata = {
-  title: 'IPTV VLC Web',
-  description: 'Reproductor M3U tipo VLC en la web',
+  title: 'M3UA | TV en vivo',
+  description: 'Disfruta tus canales de televisión en un solo lugar con M3UA.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
