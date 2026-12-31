@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "type": "radio",
+  "records": [
+    {
+      "id": "radio-fides-lapaz",
+      "type": "radio",
+      "name": "Radio Fides La Paz",
+      "originalName": "Radio Fides La Paz",
+      "country": "BO",
+      "category": null,
+      "language": null,
+      "logo": null,
+      "streamUrl": "https://usa7.fastcast4u.com/proxy/grflores?mp=/1",
+      "epgId": null,
+      "source": {
+        "id": "Radio Fides",
+        "originalId": "bo.radiofideslapaz"
+      },
+      "status": "pending",
+      "lastChecked": null,
+      "lastSuccessfulCheck": null,
+      "lastPlayedAt": null,
+      "consecutiveFailures": 0,
+      "consecutiveUnreachableChecks": 0,
+      "playbackVerified": false,
+      "licenseVerified": false,
+      "redistributionAllowed": false,
+      "enabled": false,
+      "metadata": {
+        "reference-url": "https://onlineradiobox.com/bo/genre/news/?cs=bo.radiofideslapaz&played=1"
+      },
+      "history": []
+    }
+  ]
+}

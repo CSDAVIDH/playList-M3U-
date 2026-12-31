@@ -1,105 +1,117 @@
 import { createHash } from 'node:crypto';
 import { Channel, parseM3U } from './parseM3U';
-import { fetchPlaylist } from './playlist';
+import { fetchRegisteredTvPlaylist } from './playlist';
+import { acquireLocal } from './localLimits';
 import { tvSources, TvSourceId } from './tvSources';
+import type { JsonChannel } from './jsonChannel';
 
-export type CatalogChannel = Channel & { id: string; countries: string[]; categories: string[]; sourceIds: string[] };
-type Source = { id: TvSourceId; name: string } & ({ url: string; country?: string } | { channels: Channel[] });
+export type ChannelAlternative = { id: string; url: string; sourceIds: string[] };
+export type CatalogChannel = Channel & { id: string; countries: string[]; categories: string[]; sourceIds: string[]; alternatives: ChannelAlternative[]; localChannel?: JsonChannel; managedSource?: { id: string; name: string }; individualId?: string; directPlayback?: boolean };
+export type SourceImportState = { status: 'ok' | 'error'; checkedAt: string; updatedAt?: string; count: number; error?: string };
+type Source = { id: TvSourceId; name: string; enabledByDefault: boolean } & ({ url: string; country?: string; language?: string } | { channels: Channel[] });
 
-const sources: Source[] = [
-  { ...tvSources[0], url: 'https://raw.githubusercontent.com/helenfernanda/gratis/main/iptvlegal.m3u' },
-  { ...tvSources[1], url: 'https://iptv-org.github.io/iptv/index.m3u' },
-  { ...tvSources[2], url: 'https://iptv-org.github.io/iptv/countries/es.m3u', country: 'ES' },
-  { ...tvSources[3], url: 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_brazil.m3u8', country: 'BR' },
-  { ...tvSources[4], channels: [{ name: 'RTP Bolivia', url: 'https://rtp.noxun.net/hls720/stream3.m3u8', countries: ['BO'] }] },
-];
+const sources: Source[] = tvSources.map(source => source.id === 'manual'
+  ? { id: source.id, name: source.name, enabledByDefault: source.enabledByDefault, channels: [{ name: 'RTP Bolivia', url: 'https://rtp.noxun.net/hls720/stream3.m3u8', countries: ['BO'] }] }
+  : { id: source.id, name: source.name, enabledByDefault: source.enabledByDefault, url: source.url, country: source.country ?? undefined, language: source.language ?? undefined });
 
 const cachedSources = new Map<string, Channel[]>();
 const sourceExpires = new Map<string, number>();
 const sourceLoading = new Map<string, Promise<Channel[]>>();
-type Catalog = { channels: CatalogChannel[]; warnings: string[]; version: string };
+const sourceStates = new Map<TvSourceId, SourceImportState>();
+type Catalog = { channels: CatalogChannel[]; warnings: string[]; version: string; sourceStates: Partial<Record<TvSourceId, SourceImportState>> };
 const catalogCache = new Map<string, Catalog & { expires: number }>();
-const loading = new Map<string, Promise<Catalog>>();
-
-const normalizeName = (name: string) => name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es').replace(/\s+/g, ' ').trim();
+const loading = new Map<string, { promise: Promise<Catalog>; refresh: boolean }>();
 
 export function mergeChannels(lists: Channel[][]): CatalogChannel[] {
   const channels: CatalogChannel[] = [];
   const byUrl = new Map<string, CatalogChannel>();
-  const byName = new Map<string, CatalogChannel>();
-  const parents = new Map<CatalogChannel, CatalogChannel>();
-  const order = new Map<CatalogChannel, number>();
-  const root = (channel: CatalogChannel): CatalogChannel => {
-    let result = channel;
-    while (parents.has(result)) result = parents.get(result)!;
-    return result;
-  };
+  const byTvgId = new Map<string, CatalogChannel>();
   for (const channel of lists.flat()) {
-    const name = normalizeName(channel.name);
-    const urlMatch = byUrl.get(channel.url);
-    const nameMatch = name !== 'sin nombre' ? byName.get(name) : undefined;
-    let existing = urlMatch ? root(urlMatch) : nameMatch ? root(nameMatch) : undefined;
-    if (urlMatch && nameMatch && root(urlMatch) !== root(nameMatch)) {
-      const first = root(urlMatch);
-      const second = root(nameMatch);
-      const keep = order.get(first)! < order.get(second)! ? first : second;
-      const remove = keep === first ? second : first;
-      parents.set(remove, keep);
-      keep.countries = Array.from(new Set([...keep.countries, ...remove.countries]));
-      keep.categories = Array.from(new Set([...keep.categories, ...remove.categories]));
-      keep.sourceIds = Array.from(new Set([...keep.sourceIds, ...remove.sourceIds]));
-      existing = keep;
-    }
+    const tvgId = channel.tvgId?.trim().toLowerCase();
+    const existing = byUrl.get(channel.url) || (tvgId ? byTvgId.get(tvgId) : undefined);
     if (existing) {
       existing.countries = Array.from(new Set([...existing.countries, ...(channel.countries || [])]));
+      if (channel.countryTags?.length) existing.countryTags = Array.from(new Set([...(existing.countryTags || []), ...channel.countryTags]));
       existing.categories = Array.from(new Set([...existing.categories, ...(channel.categories || [])]));
       existing.sourceIds = Array.from(new Set([...existing.sourceIds, ...(channel.sourceIds || [])]));
+      const alternative = existing.alternatives.find(item => item.url === channel.url);
+      if (alternative) alternative.sourceIds = Array.from(new Set([...alternative.sourceIds, ...(channel.sourceIds || [])]));
+      else existing.alternatives.push({ id: createHash('sha256').update(channel.url).digest('hex'), url: channel.url, sourceIds: channel.sourceIds || [] });
+      if (!existing.tvgLogo && channel.tvgLogo) existing.tvgLogo = channel.tvgLogo;
+      if (!existing.tvgId && channel.tvgId) existing.tvgId = channel.tvgId;
+      if (!existing.language && channel.language) existing.language = channel.language;
       byUrl.set(channel.url, existing);
-      if (name !== 'sin nombre') byName.set(name, existing);
+      if (tvgId && !byTvgId.has(tvgId)) byTvgId.set(tvgId, existing);
       continue;
     }
+    const id = createHash('sha256').update(channel.url).digest('hex');
     const entry: CatalogChannel = {
       ...channel,
-      id: createHash('sha256').update(channel.url).digest('hex'),
+      id,
       countries: channel.countries || [],
       categories: channel.categories || [],
       sourceIds: channel.sourceIds || [],
+      alternatives: [{ id, url: channel.url, sourceIds: channel.sourceIds || [] }],
     };
     channels.push(entry);
-    order.set(entry, channels.length);
     byUrl.set(channel.url, entry);
-    if (name !== 'sin nombre') byName.set(name, entry);
+    if (tvgId) byTvgId.set(tvgId, entry);
   }
-  return channels.filter(channel => !parents.has(channel));
+  return channels;
 }
 
-async function loadSource(source: Source, refresh: boolean): Promise<Channel[]> {
-  if ('channels' in source) return source.channels.map(channel => ({ ...channel, sourceIds: [source.id] }));
+async function loadSource(source: Source, refresh: boolean, fetchSource: (id: TvSourceId) => Promise<string>): Promise<Channel[]> {
+  if ('channels' in source) {
+    const now = new Date().toISOString();
+    sourceStates.set(source.id, { status: 'ok', checkedAt: now, updatedAt: now, count: source.channels.length });
+    return source.channels.map(channel => ({ ...channel, sourceIds: [source.id] }));
+  }
   const cached = cachedSources.get(source.url);
   if (!refresh && cached && (sourceExpires.get(source.url) || 0) > Date.now()) return cached;
   const pending = sourceLoading.get(source.url);
   if (pending) return pending;
   const promise = (async () => {
-    const channels = parseM3U(await fetchPlaylist(source.url), source.country).map(channel => ({ ...channel, sourceIds: [source.id] }));
-    cachedSources.set(source.url, channels);
-    sourceExpires.set(source.url, Date.now() + 5 * 60_000);
-    for (const key of catalogCache.keys()) if (key.split(',').includes(source.id)) catalogCache.delete(key);
-    return channels;
+    let release: (() => void) | null = null;
+    const deadline = Date.now() + 10_000;
+    try {
+      while (!(release = acquireLocal('tv-import', 6)) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
+      if (!release) throw new Error('Límite de importaciones simultáneas alcanzado.');
+      const text = await fetchSource(source.id);
+      const channels = parseM3U(text, source.country).map(channel => ({ ...channel, language: channel.language || source.language, sourceIds: [source.id] }));
+      cachedSources.set(source.url, channels);
+      sourceExpires.set(source.url, Date.now() + 5 * 60_000);
+      const now = new Date().toISOString();
+      sourceStates.set(source.id, { status: 'ok', checkedAt: now, updatedAt: now, count: channels.length });
+      return channels;
+    } catch (error) {
+      const previous = sourceStates.get(source.id);
+      sourceStates.set(source.id, { status: 'error', checkedAt: new Date().toISOString(), updatedAt: previous?.updatedAt, count: previous?.count || 0, error: error instanceof Error ? error.message : 'Error no identificado.' });
+      throw error;
+    } finally {
+      release?.();
+      for (const key of catalogCache.keys()) if (key.split(',').includes(source.id)) catalogCache.delete(key);
+    }
   })();
   sourceLoading.set(source.url, promise);
   try { return await promise; }
   finally { sourceLoading.delete(source.url); }
 }
 
-export async function getCatalog(refresh = false, enabledIds?: TvSourceId[]): Promise<Catalog> {
-  const enabled = enabledIds === undefined ? sources : sources.filter(source => enabledIds.includes(source.id));
+export async function getCatalog(refresh = false, enabledIds?: TvSourceId[], fetchSource = fetchRegisteredTvPlaylist): Promise<Catalog> {
+  const enabled = enabledIds === undefined ? sources.filter(source => source.enabledByDefault) : sources.filter(source => enabledIds.includes(source.id));
   const key = enabled.map(source => source.id).join(',');
   const cached = catalogCache.get(key);
   if (!refresh && cached && cached.expires > Date.now()) return cached;
   const pending = loading.get(key);
-  if (pending) return pending;
+  if (pending) {
+    if (refresh && !pending.refresh) {
+      await pending.promise;
+      return getCatalog(true, enabledIds, fetchSource);
+    }
+    return pending.promise;
+  }
   const promise = (async () => {
-    const results = await Promise.allSettled(enabled.map(source => loadSource(source, refresh)));
+    const results = await Promise.allSettled(enabled.map(source => loadSource(source, refresh, fetchSource)));
     const warnings: string[] = [];
     const lists = results.map((result, index) => {
       const source = enabled[index];
@@ -111,17 +123,17 @@ export async function getCatalog(refresh = false, enabledIds?: TvSourceId[]): Pr
       console.error(`Error al cargar ${source.name}:`, result.reason);
       return previous || [];
     });
-    if (enabled.length && results.every(result => result.status === 'rejected') && lists.every(list => list.length === 0)) {
-      throw new Error('No se pudo cargar ninguna lista.');
-    }
     const manualIndex = enabled.findIndex(source => source.id === 'manual');
     const merged = mergeChannels(manualIndex < 0 ? lists : [lists[manualIndex], ...lists.filter((_, index) => index !== manualIndex)]);
     const channels = manualIndex < 0 ? merged : [
       ...merged.filter(channel => !channel.sourceIds.includes('manual')),
       ...merged.filter(channel => channel.sourceIds.includes('manual')),
     ];
-    const version = createHash('sha256').update(JSON.stringify(channels.map(channel => [channel.id, channel.sourceIds, channel.countries, channel.categories]))).digest('hex');
-    const result = { channels, warnings, version };
+    const version = createHash('sha256').update(JSON.stringify(channels)).digest('hex');
+    const result = { channels, warnings, version, sourceStates: Object.fromEntries(enabled.flatMap(source => {
+      const state = sourceStates.get(source.id);
+      return state ? [[source.id, state]] : [];
+    })) };
     for (const [cacheKey, entry] of catalogCache) if (entry.expires <= Date.now()) catalogCache.delete(cacheKey);
     if (catalogCache.size >= 6) {
       const oldest = catalogCache.keys().next().value;
@@ -130,7 +142,7 @@ export async function getCatalog(refresh = false, enabledIds?: TvSourceId[]): Pr
     catalogCache.set(key, { ...result, expires: Date.now() + 5 * 60_000 });
     return result;
   })();
-  loading.set(key, promise);
+  loading.set(key, { promise, refresh });
   try {
     return await promise;
   } finally {

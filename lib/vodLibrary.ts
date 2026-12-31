@@ -5,18 +5,24 @@ export function emptyLibrary(): VodLibrary {
   return { favorites: [], history: {} };
 }
 
+function validVodId(id: string): boolean {
+  return /^[a-f0-9]{64}$/.test(id) ||
+    (id.length <= 18443 && /^individual:(?:[A-Za-z0-9_.!~*'()-]|%[0-9A-F]{2})+$/.test(id));
+}
+
 export function readLibrary(value: string | null): VodLibrary {
   if (value === null) return emptyLibrary();
   const parsed: unknown = JSON.parse(value);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Datos guardados inválidos.');
   const data = parsed as Record<string, unknown>;
-  if (!Array.isArray(data.favorites) || !data.favorites.every(key => typeof key === 'string' && /^(item:[a-f0-9]{64}|series:[\s\S]+)$/.test(key)) ||
+  if (!Array.isArray(data.favorites) || !data.favorites.every(key => typeof key === 'string' &&
+      ((key.startsWith('item:') && validVodId(key.slice(5))) || /^series:[\s\S]+$/.test(key))) ||
       !data.history || typeof data.history !== 'object' || Array.isArray(data.history)) {
     throw new Error('Datos guardados inválidos.');
   }
   const history: Record<string, WatchProgress> = {};
   for (const [id, value] of Object.entries(data.history)) {
-    if (!/^[a-f0-9]{64}$/.test(id) || !value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Historial inválido.');
+    if (!validVodId(id) || !value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Historial inválido.');
     const entry = value as Record<string, unknown>;
     if (typeof entry.position !== 'number' || !Number.isFinite(entry.position) || entry.position < 0 ||
         typeof entry.duration !== 'number' || !Number.isFinite(entry.duration) || entry.duration < 0 ||

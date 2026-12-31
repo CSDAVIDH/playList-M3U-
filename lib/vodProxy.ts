@@ -73,13 +73,14 @@ export function openVodUrl(token: string): string {
   }
 }
 
-export function rewriteVodPlaylist(text: string, baseUrl: string): string {
+export function rewriteVodPlaylist(text: string, baseUrl: string, makeReference?: (url: string, index: number) => string): string {
   const lines = text.split(/\r?\n/);
   if (lines[0]?.replace(/^\uFEFF/, '').trim() !== '#EXTM3U') throw new Error('Manifiesto HLS inválido.');
   let count = 0;
   const reference = (value: string) => {
     if (++count > 10000) throw new Error('Manifiesto HLS demasiado grande.');
-    return `/api/vod/media?t=${encodeURIComponent(sealVodUrl(new URL(value, baseUrl).href))}`;
+    const url = new URL(value, baseUrl).href;
+    return makeReference ? makeReference(url, count - 1) : `/api/vod/media?t=${encodeURIComponent(sealVodUrl(url))}`;
   };
   const output = lines.map(line => {
     const trimmed = line.trim();

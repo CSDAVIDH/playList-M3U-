@@ -18,6 +18,19 @@ const blockedV6 = new BlockList();
 for (const [address, prefix] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20]] as [string, number][]) {
   blockedV6.addSubnet(address, prefix, 'ipv6');
 }
+const streamCooldowns = new Map<string, number>();
+
+export function retryAfterDeadline(header: string | undefined, now: number): number {
+  if (header && /^\d+$/.test(header)) {
+    const seconds = Number(header);
+    if (Number.isSafeInteger(seconds) && seconds <= Math.floor((Number.MAX_SAFE_INTEGER - now) / 1000)) {
+      return now + Math.max(1, seconds) * 1000;
+    }
+    return Number.MAX_SAFE_INTEGER;
+  }
+  const parsed = header ? Date.parse(header) : NaN;
+  return Number.isFinite(parsed) ? Math.max(now + 1000, parsed) : now + 60_000;
+}
 
 function isPublic(address: string, family: number): boolean {
   return family === 4 ? !blockedV4.check(address, 'ipv4')
@@ -33,12 +46,23 @@ export type RemoteResponse = {
   truncated?: boolean;
 };
 
-export async function getRemote(target: string, signal: AbortSignal, limit: number, range?: string, redirects = 0): Promise<RemoteResponse> {
+export async function getRemote(target: string, upstreamSignal: AbortSignal, limit: number, range?: string, redirects = 0, allowedHosts?: readonly string[], extraHeaders?: Readonly<Record<string, string>>, options?: { connectTimeoutMs?: number; honorRetryAfter?: boolean }): Promise<RemoteResponse> {
+  const connection = new AbortController();
+  const timer = options?.connectTimeoutMs ? setTimeout(() => connection.abort(), options.connectTimeoutMs) : undefined;
+  const signal = timer ? AbortSignal.any([upstreamSignal, connection.signal]) : upstreamSignal;
+  try {
   if (redirects > 4) throw new Error('Demasiadas redirecciones');
   const url = new URL(target);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
       (url.port && url.port !== '80' && url.port !== '443')) throw new Error('URL no permitida');
+  if (allowedHosts && (url.protocol !== 'https:' || (url.port && url.port !== '443') || !allowedHosts.includes(url.hostname))) throw new Error('Destino no permitido');
+  if (extraHeaders && !allowedHosts?.length) throw new Error('Las cabeceras adicionales requieren destinos restringidos');
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  const streamCooldown = options?.honorRetryAfter ? streamCooldowns.get(hostname) : undefined;
+  if (streamCooldown && streamCooldown > Date.now()) {
+    return { status: 429, body: Buffer.alloc(0), url: url.href, headers: { 'retry-after': String(Math.ceil((streamCooldown - Date.now()) / 1000)) } };
+  }
+  if (streamCooldown) streamCooldowns.delete(hostname);
   const literalFamily = isIP(hostname);
   const addresses = literalFamily ? [{ address: hostname, family: literalFamily }] : await new Promise<LookupAddress[]>((resolve, reject) => {
     const abort = () => reject(new Error('Tiempo agotado'));
@@ -54,7 +78,7 @@ export async function getRemote(target: string, signal: AbortSignal, limit: numb
       signal,
       family: selected.family,
       lookup: (_host, _options, callback) => callback(null, selected.address, selected.family),
-      headers: { 'User-Agent': 'M3UA/1.0', Range: range || `bytes=0-${limit - 1}`, Accept: '*/*' },
+      headers: { 'User-Agent': 'M3UA/1.0', Range: range || `bytes=0-${limit - 1}`, Accept: '*/*', ...extraHeaders },
     }, response => {
       const status = response.statusCode || 0;
       if (status >= 300 && status < 400) {
@@ -84,11 +108,31 @@ export async function getRemote(target: string, signal: AbortSignal, limit: numb
       response.on('error', error => { if (!finished) reject(error); });
       response.on('aborted', () => { if (!finished) reject(new Error('Respuesta interrumpida')); });
     });
+    if (timer) request.on('socket', socket => {
+      if (!socket.connecting) clearTimeout(timer);
+      else socket.once(url.protocol === 'https:' ? 'secureConnect' : 'connect', () => clearTimeout(timer));
+    });
     request.on('error', reject);
     request.end();
   });
   if (result.status >= 300 && result.status < 400 && result.location) {
-    return getRemote(new URL(result.location, url).href, signal, limit, range, redirects + 1);
+    return getRemote(new URL(result.location, url).href, upstreamSignal, limit, range, redirects + 1, allowedHosts, extraHeaders, options);
+  }
+  if (options?.honorRetryAfter && (result.status === 429 || result.status === 503)) {
+    const header = result.headers?.['retry-after'];
+    if (typeof header === 'string') {
+      if (streamCooldowns.size >= 10000 && !streamCooldowns.has(hostname)) {
+        const oldest = streamCooldowns.keys().next().value;
+        if (oldest) streamCooldowns.delete(oldest);
+      }
+      streamCooldowns.set(hostname, retryAfterDeadline(header, Date.now()));
+    }
   }
   return result;
+  } catch (error) {
+    if (connection.signal.aborted && !upstreamSignal.aborted) throw new Error('Tiempo de conexión agotado.');
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }

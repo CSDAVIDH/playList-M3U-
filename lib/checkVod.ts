@@ -19,6 +19,10 @@ export async function inspectVod(
   }
   if (response.status !== 200 && response.status !== 206) throw new Error('No se pudo acceder al archivo.');
   if (looksLikeMp4(response.body)) return { status: 'active', detail: 'Cabecera MP4 y acceso parcial verificados desde el servidor.' };
+  if (response.body.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) &&
+      response.headers?.['content-type']?.split(';')[0].trim().toLowerCase() === 'video/webm') {
+    return { status: 'active', detail: 'Cabecera WebM y acceso parcial verificados desde el servidor; los códecs dependen del navegador.' };
+  }
   if (response.body.toString('utf8', 0, 16).replace(/^\uFEFF/, '').startsWith('#EXTM3U')) {
     return inspectHls(url, signal, get);
   }

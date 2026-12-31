@@ -4,8 +4,11 @@ export type Channel = {
   tvgLogo?: string;
   groupTitle?: string;
   tvgName?: string;
+  tvgId?: string;
+  language?: string;
   subGroup?: string;
   countries?: string[];
+  countryTags?: string[];
   categories?: string[];
   sourceIds?: string[];
   m3uMetadata?: { displayName: string; attributes: Record<string, string> };
@@ -37,6 +40,7 @@ export function parseM3U(content: string, defaultCountry?: string, preserveMetad
       const attribute = (key: string) => info?.match(new RegExp(`${key}="([^"]*)"`, 'i'))?.[1];
       const groupTitle = attribute('group-title');
       const tvgId = attribute('tvg-id');
+      const countryTags = attribute('tvg-country')?.split(/[;,]/).map(value => value.trim()).filter(Boolean);
       const groupCountry = groupTitle?.match(/^(Brasil|Brazil|España|Spain)\s*:/i)?.[1];
       const country = attribute('tvg-country')?.split(/[;,]/)[0]?.trim().toUpperCase()
         || tvgId?.match(/\.([a-z]{2})(?:@|$)/i)?.[1]?.toUpperCase()
@@ -45,8 +49,9 @@ export function parseM3U(content: string, defaultCountry?: string, preserveMetad
       const countries = [country, defaultCountry].filter((value): value is string => !!value);
       channels.push({
         name, url: line, tvgLogo: attribute('tvg-logo'), groupTitle,
-        tvgName: attribute('tvg-name'), subGroup: attribute('pltv-subgroup'),
+        tvgName: attribute('tvg-name'), tvgId, language: attribute('tvg-language'), subGroup: attribute('pltv-subgroup'),
         countries: Array.from(new Set(countries)),
+        ...(!preserveMetadata && countryTags?.length ? { countryTags } : {}),
         categories: groupTitle ? groupTitle.split(';').map(value => value.trim()).filter(Boolean) : [],
         ...(preserveMetadata ? {
           m3uMetadata: {

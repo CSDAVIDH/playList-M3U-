@@ -1,7 +1,6 @@
-const url = process.env.UPSTASH_REDIS_REST_URL;
-const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-
 export async function redisCommand<T>(...command: (string | number)[]): Promise<T> {
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
   if (!url || !token) throw new Error('Falta configurar Upstash Redis.');
   const endpoint = new URL(url);
   if (endpoint.protocol !== 'https:') throw new Error('La URL de Upstash debe usar HTTPS.');
@@ -35,4 +34,17 @@ export async function acquireCheck(token: string): Promise<boolean> {
 
 export async function releaseCheck(token: string): Promise<void> {
   await redisCommand('ZREM', 'm3ua:checks:leases', token);
+}
+
+export async function acquireItemCheck(key: string, token: string): Promise<boolean> {
+  return (await redisCommand<string | null>('SET', `${key}:lock`, token, 'NX', 'PX', 30000)) === 'OK';
+}
+
+export async function releaseItemCheck(key: string, token: string): Promise<void> {
+  await redisCommand('EVAL', `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`, 1, `${key}:lock`, token);
 }

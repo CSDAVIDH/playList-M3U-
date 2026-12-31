@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VodEntry } from './vodModel';
 import type { Availability } from './availability';
-import { requestCheck, SessionExpiredError } from './requestCheck';
+import { requestCheck } from './requestCheck';
 import { useVerificationQueue } from './useVerificationQueue';
 
 type VodPage = { enabled: boolean; source: string; items: VodEntry[]; total: number; version?: string; warning?: string; updatedAt?: string };
@@ -11,9 +11,6 @@ type VodPage = { enabled: boolean; source: string; items: VodEntry[]; total: num
 export function useVodCatalog() {
   const [selected, setSelected] = useState(true);
   const [enabled, setEnabled] = useState<boolean | null>(null);
-  const [session, setSession] = useState<'loading' | 'disabled' | 'unconfigured' | 'locked' | 'ready' | 'error'>('loading');
-  const [sessionError, setSessionError] = useState('');
-  const [authenticating, setAuthenticating] = useState(false);
   const [source, setSource] = useState('https://gist.github.com/tricolorpaulista/aab8e2f3e7d146752ac81870f26f4722');
   const [items, setItems] = useState<VodEntry[]>([]);
   const [availability, setAvailability] = useState<Record<string, Availability>>({});
@@ -26,7 +23,11 @@ export function useVodCatalog() {
   const manual = useRef<AbortController | null>(null);
   const version = useRef<string | undefined>(undefined);
   const queue = useVerificationQueue<VodEntry>(
-    (item, force, signal) => requestCheck('/api/vod/check', item.id, force, signal),
+    async (item, force, signal) => {
+      const result = await requestCheck('/api/vod/check', item.id, force, signal);
+      if (!result) throw new Error('Un contenido ya no figura en la fuente. Actualiza la lista.');
+      return result;
+    },
     (batch, results) => {
       if (results.some(result => result === null)) setError('Algunos contenidos ya no figuran en la fuente. Actualiza la lista.');
       setAvailability(previous => {
@@ -39,54 +40,10 @@ export function useVodCatalog() {
       });
     },
     reason => {
-      if (reason instanceof SessionExpiredError) { setSession('locked'); setSessionError(reason.message); }
-      else setError(reason instanceof Error ? reason.message : 'Error al comprobar VOD.');
+      setError(reason instanceof Error ? reason.message : 'Error al comprobar VOD.');
     },
   );
   const { stop } = queue;
-
-  const readSession = useCallback(async () => {
-    setSessionError('');
-    try {
-      const response = await fetch('/api/vod/session', { cache: 'no-store' });
-      if (!response.ok) throw new Error('No se pudo consultar la sesión VOD.');
-      const state: { enabled: boolean; source: string; configured: boolean; authenticated: boolean } = await response.json();
-      setEnabled(state.enabled);
-      setSource(state.source);
-      setSession(!state.enabled ? 'disabled' : !state.configured ? 'unconfigured' : state.authenticated ? 'ready' : 'locked');
-    } catch (reason) {
-      setSession('error');
-      setSessionError(reason instanceof Error ? reason.message : 'Error al consultar la sesión.');
-    }
-  }, []);
-
-  const authenticate = useCallback(async (password: string) => {
-    setAuthenticating(true);
-    setSessionError('');
-    try {
-      const response = await fetch('/api/vod/session', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'No se pudo iniciar sesión.');
-      setSession('ready');
-    } catch (reason) {
-      setSessionError(reason instanceof Error ? reason.message : 'No se pudo iniciar sesión.');
-    } finally {
-      setAuthenticating(false);
-    }
-  }, []);
-
-  const signOut = useCallback(async () => {
-    setSessionError('');
-    try {
-      const response = await fetch('/api/vod/session', { method: 'DELETE' });
-      if (!response.ok) throw new Error('No se pudo cerrar la sesión.');
-      setSession('locked');
-    } catch (reason) {
-      setSessionError(reason instanceof Error ? reason.message : 'No se pudo cerrar la sesión.');
-    }
-  }, []);
 
   const load = useCallback(async (refresh = false, background = false) => {
     loader.current?.abort();
@@ -96,7 +53,7 @@ export function useVodCatalog() {
       setManualId(null);
     }
     setError('');
-    if (!selected || session !== 'ready') {
+    if (!selected) {
       setItems([]);
       setAvailability({});
       setWarning('');
@@ -111,7 +68,6 @@ export function useVodCatalog() {
       const readPage = async (params: URLSearchParams): Promise<VodPage> => {
         const response = await fetch(`/api/vod/catalog?${params}`, { cache: 'no-store', signal: controller.signal });
         const body = await response.json();
-        if (response.status === 401) throw new SessionExpiredError('La sesión VOD ha caducado. Inicia sesión de nuevo.');
         if (!response.ok) throw new Error(body.error || 'No se pudo cargar VOD.');
         return body as VodPage;
       };
@@ -145,13 +101,12 @@ export function useVodCatalog() {
       }
     } catch (reason) {
       if (!controller.signal.aborted) {
-        if (reason instanceof SessionExpiredError) { setSession('locked'); setSessionError(reason.message); }
-        else setError(reason instanceof Error ? reason.message : 'Error al cargar VOD.');
+        setError(reason instanceof Error ? reason.message : 'Error al cargar VOD.');
       }
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [selected, session, stop]);
+  }, [selected, stop]);
 
   const checkAll = useCallback((list: VodEntry[], force = false) => {
     manual.current?.abort();
@@ -176,28 +131,22 @@ export function useVodCatalog() {
       }
     } catch (reason) {
       if (!controller.signal.aborted) {
-        if (reason instanceof SessionExpiredError) { setSession('locked'); setSessionError(reason.message); }
-        else setError(reason instanceof Error ? reason.message : 'Error al comprobar el contenido.');
+        setError(reason instanceof Error ? reason.message : 'Error al comprobar el contenido.');
       }
     } finally {
       if (manual.current === controller) setManualId(null);
     }
   }, [manualId]);
 
-  useEffect(() => { void readSession(); }, [readSession]);
   useEffect(() => {
     void load();
     return () => { loader.current?.abort(); stop(); manual.current?.abort(); };
   }, [load, stop]);
   useEffect(() => {
-    if (!selected || session !== 'ready') return;
+    if (!selected) return;
     const timer = setInterval(() => void load(false, true), 300_000);
     return () => clearInterval(timer);
-  }, [load, selected, session]);
-  useEffect(() => {
-    if (items.length) void checkAll(items);
-    return () => stop();
-  }, [items, checkAll, stop]);
+  }, [load, selected]);
 
-  return { selected, setSelected, enabled, source, session, sessionError, authenticating, authenticate, signOut, readSession, items, availability, error, warning, loading, ...queue, manualId, load, checkAll, checkOne, updatedAt };
+  return { selected, setSelected, enabled, source, items, availability, error, warning, loading, ...queue, manualId, load, checkAll, checkOne, updatedAt };
 }

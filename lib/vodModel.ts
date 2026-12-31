@@ -1,7 +1,8 @@
 import type { Channel } from './parseM3U';
+import { playbackType } from './playbackFormat';
 
 export type VodKind = 'movie' | 'episode' | 'series' | 'other';
-export type VodFormat = 'hls' | 'mp4' | 'other';
+export type VodFormat = 'hls' | 'mp4' | 'webm' | 'mov' | 'other';
 export type VodEntry = {
   id: string;
   title: string;
@@ -10,16 +11,33 @@ export type VodEntry = {
   category: string;
   categories: string[];
   source: string;
+  sources?: string[];
   hasPoster: boolean;
   description?: string;
+  year?: number;
+  durationSeconds?: number;
+  language?: string;
   seriesName?: string;
   season?: number;
   episode?: number;
+  localSource?: { id: string; logo: string | null };
 };
 export type PrivateVodEntry = VodEntry & { url: string; poster?: string; m3uMetadata?: NonNullable<Channel['m3uMetadata']>[] };
 export type VodGroup = { key: string; title: string; items: VodEntry[]; isSeries: boolean };
 
-export const vodCategories = ['Acción', 'Aventura', 'Animación', 'Ciencia ficción', 'Comedia', 'Documentales', 'Drama', 'Fantasía', 'Terror', 'Romance', 'Suspense', 'Infantil', 'Sin clasificar'];
+export function isInformationalVod(item: Pick<VodEntry, 'kind'> & Partial<Pick<VodEntry, 'source' | 'sources'>>): boolean {
+  const originalSources = item.sources?.length ? item.sources : item.source ? [item.source] : [];
+  return item.kind === 'movie' || item.kind === 'series' || item.kind === 'episode' ||
+    originalSources.some(source => source === 'Cinema.m3u' || source === 'RaiserYT');
+}
+
+export function visibleOriginalVod(item: VodEntry, disabledViews: string[]): boolean {
+  const destination = item.kind === 'movie' ? 'movies' : item.kind === 'episode' || item.kind === 'series' ? 'series' : null;
+  if (!destination) return true;
+  return (item.sources?.length ? item.sources : [item.source]).some(source => !disabledViews.includes(`${source}:${destination}`));
+}
+
+export const vodCategories = ['Acción', 'Aventura', 'Animación', 'Anime', 'Dibujos animados', 'Ciencia ficción', 'Comedia', 'Documentales', 'Drama', 'Fantasía', 'Terror', 'Romance', 'Suspense', 'Infantil', 'Sin clasificar'];
 
 const genres: Record<string, string[]> = {
   acao: ['Acción'], accion: ['Acción'], action: ['Acción'],
@@ -38,15 +56,31 @@ function normalized(value: string): string {
   return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 }
 
-export function classifyVod(channel: Channel, id: string): PrivateVodEntry | null {
+function durationSeconds(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const iso = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i.exec(value.trim());
+  if (iso) {
+    const seconds = Number(iso[1] || 0) * 3600 + Number(iso[2] || 0) * 60 + Number(iso[3] || 0);
+    return seconds > 0 && seconds <= 36_000 ? seconds : undefined;
+  }
+  if (/^\d+$/.test(value.trim())) {
+    const seconds = Number(value);
+    return seconds > 0 && seconds <= 36_000 ? seconds : undefined;
+  }
+  return undefined;
+}
+
+export function classifyVod(channel: Channel, id: string, source = 'Cinema.m3u'): PrivateVodEntry | null {
   const group = normalized(channel.groupTitle || '');
   if (['canais', 'canales', 'tv', 'television', 'live'].includes(group)) return null;
-  const isSeries = ['seriado', 'series', 'serie'].includes(group);
-  const isMovie = ['filmes', 'filme', 'peliculas', 'pelicula', 'movies', 'movie'].includes(group);
+  const seasonGroup = source === 'RaiserYT' ? channel.groupTitle?.trim().match(/^(.+?)\s+temporada\s+(\d{1,2})$/i) : undefined;
+  const isSeries = ['seriado', 'series', 'serie'].includes(group) || !!seasonGroup;
+  const isMovie = ['filmes', 'filme', 'peliculas', 'pelicula', 'movies', 'movie'].includes(group)
+    || (source === 'RaiserYT' && /^filmes(?:\s|$)/.test(group));
   const title = channel.tvgName?.trim() || channel.name;
   const sensitive = /https?:\/\/|(?:token|pass(?:word)?|auth(?:orization)?|signature|secret|api[_-]?key|jwt)=/i;
   if ((!channel.tvgName && title === 'Sin nombre') || sensitive.test(title)) return null;
-  const seriesName = isSeries ? channel.subGroup?.trim() || undefined : undefined;
+  const seriesName = isSeries ? seasonGroup?.[1].trim() || channel.subGroup?.trim() || undefined : undefined;
   if (seriesName && sensitive.test(seriesName)) return null;
   const attributes = channel.m3uMetadata?.attributes;
   const rawDescription = attributes?.description || attributes?.['tvg-description'] || attributes?.plot;
@@ -55,9 +89,14 @@ export function classifyVod(channel: Channel, id: string): PrivateVodEntry | nul
   const match = title.match(/\bT(\d{1,2})\s*\|\s*EP(\d{1,3})\b/i)
     || title.match(/\bS(\d{1,2})\s*E(\d{1,3})\b/i)
     || title.match(/\b(\d{1,2})x(\d{1,3})\b/i);
+  const episode = seasonGroup ? title.match(/^(?:epis[oó]dio|episodio|episode)\s*(\d{1,3})\b/i) : undefined;
+  const rawYear = attributes?.year || attributes?.['release-year'];
+  const year = rawYear && /^(?:18|19|20)\d{2}$/.test(rawYear) ? Number(rawYear) : undefined;
+  const duration = durationSeconds(attributes?.['duration-seconds'] || attributes?.duration || attributes?.['tvg-duration']);
   const pathname = new URL(channel.url).pathname.toLowerCase();
-  const format: VodFormat = pathname.endsWith('.m3u8') ? 'hls'
-    : /\.(mp4|m4v|mov)$/.test(pathname) ? 'mp4' : 'other';
+  const inferred = playbackType({ url: channel.url });
+  const format: VodFormat = inferred === 'hls' ? 'hls' : pathname.endsWith('.webm') ? 'webm'
+    : pathname.endsWith('.mov') ? 'mov' : /\.(mp4|m4v)$/.test(pathname) ? 'mp4' : 'other';
   const subgroup = channel.subGroup?.trim();
   const categoryGroup = channel.groupTitle?.trim();
   const categories = isSeries ? [] : Array.from(new Set([
@@ -66,14 +105,17 @@ export function classifyVod(channel: Channel, id: string): PrivateVodEntry | nul
   ]));
   if (!categories.length) categories.push('Sin clasificar');
   return {
-    id, title, kind: isSeries ? match ? 'episode' : 'series' : isMovie ? 'movie' : 'other',
+    id, title, kind: isSeries ? match || episode ? 'episode' : 'series' : isMovie ? 'movie' : 'other',
     format, category: categories[0], categories,
-    source: 'Cinema.m3u',
+    source,
+    sources: [source],
     hasPoster: !!poster,
     description: description && description.length <= 1000 && !sensitive.test(description) ? description : undefined,
     seriesName,
-    season: isSeries && match ? Number(match[1]) : undefined,
-    episode: isSeries && match ? Number(match[2]) : undefined,
+    year,
+    durationSeconds: duration,
+    season: isSeries ? match ? Number(match[1]) : seasonGroup ? Number(seasonGroup[2]) : undefined : undefined,
+    episode: isSeries ? match ? Number(match[2]) : episode ? Number(episode[1]) : undefined : undefined,
     url: channel.url,
     poster,
     m3uMetadata: channel.m3uMetadata ? [channel.m3uMetadata] : undefined,
