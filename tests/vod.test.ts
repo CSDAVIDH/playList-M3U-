@@ -1,14 +1,14 @@
 import { strict as assert } from 'node:assert';
 import { createHash, randomBytes } from 'node:crypto';
 import { test } from 'node:test';
-import { inspectVod } from '../lib/checkVod';
-import { createCombinedVodLoader, createVodCatalogLoader, mergeVodSources, parseVodPlaylist, publicVodItem } from '../lib/vodCatalog';
-import { groupVodItems, groupVodSeasons, isInformationalVod } from '../lib/vodModel';
-import { lookupWikidata } from '../lib/wikidata';
-import { createVodSession, hasVodSession, openVodUrl, rewriteVodPlaylist, sealVodUrl } from '../lib/vodProxy';
-import { referenceFingerprint, resolveVodReference, serveVodMedia, VodMediaError } from '../lib/vodMedia';
-import { mediaErrorDetail, playbackType, samplePlaybackType } from '../lib/playbackFormat';
-import { holdResponse } from '../lib/holdResponse';
+import { inspectVod } from '../src/backend/services/checkVod';
+import { createCombinedVodLoader, createVodCatalogLoader, mergeVodSources, parseVodPlaylist, publicVodItem } from '../src/backend/services/vodCatalog';
+import { groupVodItems, groupVodSeasons, isInformationalVod } from '../src/shared/vodModel';
+import { lookupWikidata } from '../src/backend/integrations/wikidata';
+import { createVodSession, hasVodSession, openVodUrl, rewriteVodPlaylist, sealVodUrl } from '../src/backend/services/vodProxy';
+import { referenceFingerprint, resolveVodReference, serveVodMedia, VodMediaError } from '../src/backend/services/vodMedia';
+import { mediaErrorDetail, playbackType, samplePlaybackType } from '../src/shared/playbackFormat';
+import { holdResponse } from '../src/backend/services/holdResponse';
 import { GET as inspectMedia } from '../app/api/media-info/route';
 
 test('clasifica declaraciones, MIME, extensiones y muestras sin adivinar URLs ambiguas', () => {
@@ -32,11 +32,11 @@ test('la inspecciÃ³n de formato rechaza identificadores y fuentes ajenos al catÃ
     `https://app.test/api/media-info?kind=vod&id=${'a'.repeat(64)}&sources=manual`,
   ]) assert.equal((await inspectMedia(new Request(url))).status, 400);
 });
-import { fetchPlaylist, fetchRaiserPlaylist } from '../lib/playlist';
-import { emptyLibrary, readLibrary, toggleFavorite, updateWatchProgress } from '../lib/vodLibrary';
-import { retryAfterDeadline } from '../lib/remote';
-import type { RemoteResponse } from '../lib/remote';
-import { sourceRegistry } from '../lib/tvSources';
+import { fetchPlaylist, fetchRaiserPlaylist } from '../src/backend/integrations/playlist';
+import { emptyLibrary, readLibrary, toggleFavorite, updateWatchProgress } from '../src/shared/vodLibrary';
+import { retryAfterDeadline } from '../src/backend/integrations/remote';
+import type { RemoteResponse } from '../src/backend/integrations/remote';
+import { sourceRegistry } from '../src/modules/tv/tvSources';
 test('interpreta Retry-After en segundos y fecha HTTP', () => {
   const now = Date.parse('2026-01-01T00:00:00Z');
   assert.equal(retryAfterDeadline('7200', now), now + 7200_000);

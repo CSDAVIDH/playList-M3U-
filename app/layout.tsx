@@ -1,4 +1,4 @@
-import '../styles/globals.css';
+import '../src/frontend/styles/globals.css';
 
 export const metadata = {
   title: 'M3UA | TV en vivo',

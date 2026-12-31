@@ -1,29 +1,30 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { getCatalog, mergeChannels } from '../lib/catalog';
-import { parseM3U } from '../lib/parseM3U';
-import { checkStream, inspectHls, inspectLive, runStreamCheck, RemoteResponse } from '../lib/checkStream';
-import { combineStoredTvAvailability, confirmTvPlayback, mergeTvResult, readTvAvailability } from '../lib/tvAvailability';
-import { sourceRegistry, tvSources } from '../lib/tvSources';
-import { inspectFreeCodecs } from '../lib/sourceInspection';
-import { getRemote } from '../lib/remote';
-import { handleAvailability } from '../lib/serverAvailability';
-import { acquireLocal, allowLocal } from '../lib/localLimits';
-import { fetchRegisteredTvPlaylist } from '../lib/playlist';
-import { countryFlag, countryGroup, countryName, VARIED } from '../lib/tvCountries';
-import { createChannelForReview, hasPublicationRights, parseJsonChannel } from '../lib/jsonChannel';
-import { acceptReviewChannel, channelConflicts, confirmJsonChannelPlayback, editJsonChannel, emptyJsonCatalog, localTvChannels, readJsonCatalog, recordJsonChannelCheck, rejectReviewChannel, restoreRejectedChannel, reviewConflicts, stageJsonChannels, stageM3uChannels } from '../lib/jsonCatalog';
-import { createContentSource, readContentSources, sourceTvChannels, sourceUrl, sourceVodEntries, updateContentSource } from '../lib/contentSources';
-import type { ContentDestination } from '../lib/contentSources';
-import { visibleOriginalVod } from '../lib/vodModel';
+import { getCatalog, mergeChannels } from '../src/backend/services/catalog';
+import { parseM3U } from '../src/modules/catalog/parseM3U';
+import { checkStream, inspectHls, inspectLive, runStreamCheck, RemoteResponse } from '../src/backend/services/checkStream';
+import { combineStoredTvAvailability, confirmTvPlayback, mergeTvResult, readTvAvailability } from '../src/modules/tv/tvAvailability';
+import { sourceRegistry, tvSources } from '../src/modules/tv/tvSources';
+import { inspectFreeCodecs } from '../src/backend/services/sourceInspection';
+import { getRemote } from '../src/backend/integrations/remote';
+import { handleAvailability } from '../src/backend/services/serverAvailability';
+import { acquireLocal, allowLocal } from '../src/backend/services/localLimits';
+import { fetchRegisteredTvPlaylist } from '../src/backend/integrations/playlist';
+import { countryFlag, countryGroup, countryName, VARIED } from '../src/modules/tv/tvCountries';
+import { createChannelForReview, hasPublicationRights, parseJsonChannel } from '../src/modules/catalog/jsonChannel';
+import { acceptReviewChannel, channelConflicts, confirmJsonChannelPlayback, editJsonChannel, emptyJsonCatalog, localTvChannels, readJsonCatalog, recordJsonChannelCheck, rejectReviewChannel, restoreRejectedChannel, reviewConflicts, stageJsonChannels, stageM3uChannels } from '../src/modules/catalog/jsonCatalog';
+import { createContentSource, readContentSources, sourceTvChannels, sourceUrl, sourceVodEntries, updateContentSource } from '../src/modules/catalog/contentSources';
+import type { ContentDestination } from '../src/modules/catalog/contentSources';
+import { visibleOriginalVod } from '../src/shared/vodModel';
 import { POST as importSource } from '../app/api/sources/import/route';
 import { POST as prepareSourcePlayback } from '../app/api/sources/playback/route';
-import { allowedSourceRequest } from '../lib/sourceRequest';
-import { combineIndividuals, createIndividual, detectIndividualFormat, importIndividuals, individualDuplicates, individualFile, individualLiveChannels, individualVodEntries, initialIndividuals, readIndividualFile, readIndividuals } from '../lib/individualCatalog';
-import type { IndividualType } from '../lib/individualCatalog';
-import { playbackType } from '../lib/playbackFormat';
-import { emptyLibrary, readLibrary, toggleFavorite, updateWatchProgress } from '../lib/vodLibrary';
+import { allowedSourceRequest } from '../src/backend/services/sourceRequest';
+import { combineIndividuals, createIndividual, detectIndividualFormat, importIndividuals, individualDuplicates, individualFile, individualLiveChannels, individualVodEntries, initialIndividuals, readIndividualFile, readIndividuals } from '../src/modules/catalog/individualCatalog';
+import type { IndividualType } from '../src/modules/catalog/individualCatalog';
+import { playbackType } from '../src/shared/playbackFormat';
+import { radioChannels } from '../src/modules/radio/channels';
+import { emptyLibrary, readLibrary, toggleFavorite, updateWatchProgress } from '../src/shared/vodLibrary';
 
 const individualFixture = (type: IndividualType, url: string, id: string = type) => createIndividual({
   id, type, name: `Contenido ficticio ${type}`, streamUrl: url, logo: null, country: 'BO',
@@ -42,6 +43,12 @@ test('registra cuatro contenidos ficticios en catálogos separados sin confirmar
   assert.ok(records.every(item => item.status === 'pending' && !item.redistributionAllowed && !item.playbackVerified));
   assert.equal(individualLiveChannels(records, 'live_tv').channels[0].url, tv.streamUrl);
   assert.equal(individualLiveChannels(records, 'radio').channels[0].url, radio.streamUrl);
+  const radioView = radioChannels([], records);
+  assert.equal(radioView.channels.length, 1);
+  assert.equal(radioView.channels[0].url, radio.streamUrl);
+  assert.equal(radioView.channels[0].directPlayback, true);
+  assert.ok(radioView.availability[radioView.channels[0].id]);
+  assert.equal(radioChannels([], [{ ...radio, enabled: false }]).channels.length, 0);
   assert.deepEqual(individualVodEntries(records).map(item => item.kind), ['movie', 'episode']);
   assert.equal(individualVodEntries(records)[1].seriesName, 'Serie ficticia');
   assert.equal(individualVodEntries(records)[1].episode, 2);
@@ -122,6 +129,14 @@ test('Radio Fides queda pendiente, deshabilitada y con procedencia al exportar J
   assert.equal(restored.source.originalId, 'bo.radiofideslapaz');
   assert.equal(restored.status, 'pending');
   assert.equal(restored.enabled, false);
+});
+
+test('radio combina fuentes e individuales sin habilitar emisoras desactivadas', () => {
+  const source = updateContentSource(sourceFixture('radio', 'emisoras'), playlistFixture('Radio', 'Emisora ficticia', 'https://example.invalid/radio.m3u8'), '2026-01-01T00:00:00Z');
+  const record = individualFixture('radio', 'https://example.invalid/otra.mp3');
+  const view = radioChannels([source], [record, { ...record, id: 'disabled', enabled: false }]);
+  assert.equal(view.channels.length, 2);
+  assert.ok(view.channels.every(channel => channel.directPlayback && view.availability[channel.id]));
 });
 
 test('fuentes ficticias alimentan exclusivamente su destino y conservan sus datos tras recargar', () => {

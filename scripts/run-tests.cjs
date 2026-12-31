@@ -16,7 +16,7 @@ try {
   if (compile.status !== 0) process.exitCode = compile.status ?? 1;
   else {
     const run = spawnSync(process.execPath, [
-      '--test', ...tests.map(name => path.join(directory, 'tests', `${name}.test.js`)),
+      '--conditions=react-server', '--test', ...tests.map(name => path.join(directory, 'tests', `${name}.test.js`)),
     ], {
       stdio: 'inherit',
       env: { ...process.env, NODE_PATH: [path.join(process.cwd(), 'node_modules'), process.env.NODE_PATH].filter(Boolean).join(path.delimiter) },
