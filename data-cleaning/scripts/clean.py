@@ -81,7 +81,7 @@ def m3u_records(content):
     extras = []
     records = []
 
-    def add(info, address, lines, malformed=False):
+    def add(info, address, lines, malformed=False, line_number=None):
         header, name = split_info(info or "")
         attrs = {m.group(1).lower(): m.group(2) if m.group(2) is not None else m.group(3)
                  for m in ATTR.finditer(header)}
@@ -90,25 +90,28 @@ def m3u_records(content):
             "logo": attrs.get("tvg-logo", ""), "group": attrs.get("group-title", ""),
             "language": attrs.get("tvg-language", ""), "country": attrs.get("tvg-country", ""),
             "attributes": attrs, "original": {"extinf": info, "url": address, "directives": lines},
-            "malformed": malformed,
+            "malformed": malformed, "line_number": line_number,
         })
 
-    for raw in data.splitlines():
+    pending_line = None
+    for line_number, raw in enumerate(data.splitlines(), 1):
         line = raw.strip()
         if line.upper().startswith("#EXTINF"):
             if pending is not None:
-                add(pending, "", extras, True)
+                add(pending, "", extras, True, pending_line)
             pending, extras = raw, []
+            pending_line = line_number
         elif not line:
             continue
         elif line.startswith("#"):
             if pending is not None:
                 extras.append(raw)
         else:
-            add(pending, raw, extras, pending is None)
+            add(pending, raw, extras, pending is None, pending_line if pending is not None else line_number)
             pending, extras = None, []
+            pending_line = None
     if pending is not None:
-        add(pending, "", extras, True)
+        add(pending, "", extras, True, pending_line)
     return records
 
 
@@ -821,13 +824,37 @@ def apply(output, files, counts, snapshots, sources, rows, stats, used_probes=Fa
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("dry-run", "apply"))
+    parser.add_argument("mode", choices=("dry-run", "apply", "import", "classify"))
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--history", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--checks", type=Path, help="Evidencia privada de muestreo técnico anterior")
+    parser.add_argument("--sources", type=Path, help="Directorio privado con import-plan.json verificado")
+    parser.add_argument("--inventory", type=Path, help="Inventario privado de la etapa de importación")
+    parser.add_argument("--previous", type=Path, help="Evidencia privada de recuperaciones anteriores")
     args = parser.parse_args(argv)
     project = args.project.resolve()
+    if args.mode == "classify":
+        if not args.output or not args.sources or not args.inventory or not args.previous:
+            parser.error("classify requiere --output, --sources, --inventory y --previous")
+        if args.history or args.checks:
+            parser.error("classify no admite --history ni --checks")
+        from classify_inventory import build
+        os.umask(0o077)
+        print(json.dumps(build(args.inventory, args.sources, args.previous, args.output, project),
+                         ensure_ascii=False, indent=2, sort_keys=True))
+        return
+    if args.mode == "import":
+        if not args.output or not args.sources:
+            parser.error("import requiere --output privado y --sources")
+        if args.history or args.checks or args.inventory or args.previous:
+            parser.error("import no admite --history, --checks, --inventory ni --previous")
+        from import_inventory import build
+        os.umask(0o077)
+        print(json.dumps(build(args.sources, args.output, project), ensure_ascii=False, indent=2, sort_keys=True))
+        return
+    if args.sources or args.inventory or args.previous:
+        parser.error("--sources, --inventory y --previous requieren import o classify")
     output = private_root(args.output, project) if args.mode == "apply" and args.output else None
     if args.mode == "apply" and output is None:
         parser.error("apply requiere --output privado")

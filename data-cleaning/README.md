@@ -74,6 +74,119 @@ los errores HTTP y las respuestas no válidas requieren la intervención
 indicada en el manifiesto. Las coincidencias de contenido se registran sin
 eliminar copias ni confundir los identificadores de origen.
 
+## Conciliación para la importación
+
+Para comprobar todas las capturas contra el inventario histórico original y
+preparar un índice privado, sin iniciar la limpieza ni importar datos:
+
+```sh
+python3 data-cleaning/scripts/prepare_import.py \
+  --output data-cleaning/data/raw/sources \
+  --inventory /ruta/privada/analysis/source_inventory.json
+```
+
+`import-plan.json` contiene las fuentes y su estado, las listas disponibles
+por identificador y huella, todas las procedencias, las copias históricas y
+las respuestas excluidas. Se cotejan tamaños y SHA-256, las entradas de las
+bases de capturas, los JSON, las bases SQLite y las dos listas locales.
+Versiones iguales de la misma fuente comparten entrada conservando sus
+procedencias; fuentes distintas permanecen separadas aunque su contenido
+coincida. Las listas VOD llevan su ámbito separado y no habilitan reproducción.
+
+Un importador local puede usar `iter_verified_inputs` de
+`scripts/prepare_import.py`: entrega metadatos y bytes originales, verifica
+las huellas y rechaza el índice si el manifiesto de captura cambió.
+
+## Importación del inventario
+
+Para importar el índice en un directorio privado nuevo y vacío, sin consultar
+la red ni modificar los archivos de origen:
+
+```sh
+mkdir -m 700 /ruta/privada/m3ua-inventario
+python3 data-cleaning/scripts/clean.py import --project "$PWD" \
+  --sources data-cleaning/data/raw/sources --output /ruta/privada/m3ua-inventario
+```
+
+`inventory.sqlite` conserva cada aparición con su fuente, versión, línea,
+metadatos originales, ámbito y evidencia. `source_inputs` guarda todas las
+procedencias del índice. Las URL se comparan por escritura exacta en
+`exact_urls`; no se fusionan por nombre, logo ni parámetros. Las tablas
+`historical_records` y `reference_records` conservan registros históricos
+aislados y sus tablas de procedencia relacionan cada copia. Las coincidencias
+de hashes históricos son candidatas, no una identidad demostrada.
+
+Las apariciones VOD permanecen separadas en `vod_details`; las temporadas y
+episodios solo se anotan si constan en sus metadatos o títulos. Los grupos
+de canales explícitos en listas VOD se tratan como directo provisional.
+No se habilita reproducción VOD. La importación no comprueba disponibilidad,
+ni ejecuta la clasificación y recuperación completa de las fases posteriores.
+Las fuentes no disponibles figuran en `summary.json`; sus ausencias no borran
+las demás entradas. Las salidas contienen URL privadas y no deben publicarse.
+
+El comando `import` no sustituye los comandos anteriores `dry-run` y `apply`;
+estos no consumen automáticamente el índice. La salida se crea en una base
+nueva y no sobrescribe una importación existente.
+
+## Clasificación sin activar ni probar reproducción
+
+Para clasificar todo el inventario importado, utilizar las observaciones
+técnicas previas y buscar candidatos para los hashes históricos:
+
+```sh
+mkdir -m 700 /ruta/privada/m3ua-clasificado
+python3 data-cleaning/scripts/clean.py classify --project "$PWD" \
+  --sources data-cleaning/data/raw/sources \
+  --inventory /ruta/privada/m3ua-inventario/inventory.sqlite \
+  --previous /ruta/privada/m3ua-recuperacion \
+  --output /ruta/privada/m3ua-clasificado
+```
+
+La salida contiene `classified.sqlite`, listas privadas TV y radio en M3U y
+JSON, VOD en JSON, cuarentenas, candidatos y resumen conciliado. La base
+conserva el inventario y los registros históricos; cada aparición tiene una
+relación en `stage3_members`. Las coincidencias de URLs normalizadas y los
+identificadores compartidos se informan como candidatos sin fusionarlos.
+Solo se aplican observaciones que puedan vincularse a la URL exacta solicitada
+en la comprobación histórica. Los hashes históricos solo producen candidatos,
+no una afirmación de cuál fue la URL original.
+
+El proceso es local, no consulta streams ni activa canales. Incluso cuando
+una pista o manifiesto anterior aporta evidencia de tipo, las salidas indican
+que la reproducción no se probó en esta etapa. Las fuentes sin tipo suficiente
+y los registros con URL inválida o ausente permanecen en sus respectivas
+cuarentenas. Los M3U y JSON son privados y pueden contener credenciales.
+
+## Recuperación profunda reanudable
+
+Para investigar la cuarentena de clasificación sin modificar la salida anterior:
+
+```sh
+mkdir -m 700 /ruta/privada/m3ua-recuperacion-profunda
+python3 data-cleaning/scripts/deep_recovery.py --project "$PWD" \
+  --stage3 /ruta/privada/m3ua-clasificado/classified.sqlite \
+  --previous /ruta/privada/m3ua-recuperacion \
+  --output /ruta/privada/m3ua-recuperacion-profunda
+```
+
+La herramienta reutiliza las observaciones históricas, comprueba los destinos
+seguros sin intentos previos y reintenta una sola vez errores transitorios sin
+respuesta de más de dos horas. También examina un máximo de seis peticiones de
+variantes HLS en manifiestos antiguos accesibles pero no concluyentes, evitando
+las ramas protegidas. No vuelve a consultar resultados concluyentes ni
+solicita direcciones con parámetros o indicios de credenciales. Las esperas por
+servidor se guardan en `checks.sqlite`; ante 401 o 403 se aplazan las demás URL
+del servidor durante 24 horas, y ante 429 o 503 se respeta la espera registrada.
+Si quedan destinos aplazados, ejecutar el mismo comando después de la espera
+reanuda el trabajo sin repetir las comprobaciones guardadas. Se rechazan entradas
+que hayan cambiado desde el primer intento.
+
+La salida contiene una copia conciliada de la base, listas privadas TV y radio,
+VOD, cuarentenas y resumen. Se conserva cada aparición y las fuentes con URL
+distintas permanecen separadas. Un manifiesto o una muestra pueden aportar
+evidencia de tipo, pero no constituyen una prueba de reproducción ni activan
+canales. Las salidas pueden contener credenciales y no deben publicarse.
+
 ```sh
 mkdir -m 700 /ruta/privada/m3ua-cleaning
 python3 data-cleaning/scripts/clean.py dry-run \
