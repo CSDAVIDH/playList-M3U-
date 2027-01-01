@@ -1,8 +1,10 @@
 # Preparación independiente de listas
 
-Herramientas locales con Python 3 y biblioteca estándar. Solo el capturador
-descrito abajo descarga listas; ninguna herramienta escribe en la aplicación,
-PostgreSQL, Redis ni las fuentes originales.
+Herramientas locales con Python 3 y biblioteca estándar. El capturador descarga
+listas y la recuperación descrita abajo realiza comprobaciones acotadas de
+transmisiones. La exportación opcional puede copiar el inventario a un esquema
+privado del PostgreSQL local. Ninguna herramienta escribe en la aplicación,
+Redis ni las fuentes originales.
 
 El sistema de archivos de este proyecto puede no respetar permisos Unix. Por
 eso **las copias, análisis, listas y cuarentena no se escriben en este
@@ -186,6 +188,37 @@ VOD, cuarentenas y resumen. Se conserva cada aparición y las fuentes con URL
 distintas permanecen separadas. Un manifiesto o una muestra pueden aportar
 evidencia de tipo, pero no constituyen una prueba de reproducción ni activan
 canales. Las salidas pueden contener credenciales y no deben publicarse.
+
+## Exportación y conciliación local de la etapa 4
+
+`scripts/postgres_stage4.py` copia el inventario a un esquema privado aislado
+del contenedor local `m3ua-postgres`, comprueba la identidad del servidor y
+requiere un respaldo privado de `pg_dump` que pueda leer `pg_restore --list`.
+No modifica las tablas públicas ni activa canales. Las tablas del esquema
+contienen el ordinal y los datos JSON originales; `stage4_assessments` añade
+la evaluación de modalidad. Se cotejan cantidades y SHA-256 por tabla, así como
+las relaciones entre apariciones, grupos y procedencias. No se conceden permisos
+a `PUBLIC`. Si la transacción se confirmó pero faltó el informe de conciliación,
+`--verify-existing` permite verificarla sin volver a importar ni sobrescribir.
+
+Con el informe PostgreSQL disponible, se generan las listas y archivos privados:
+
+```sh
+mkdir -m 700 /ruta/privada/m3ua-entrega
+python3 data-cleaning/scripts/export_stage4.py --project "$PWD" \
+  --database /ruta/privada/m3ua-recuperacion-profunda/classified.sqlite \
+  --postgres-summary /ruta/privada/m3ua-postgres/postgres_summary.json \
+  --output /ruta/privada/m3ua-entrega
+```
+
+Los archivos se generan en `final/`, con permisos privados. El JSON maestro
+incluye todas las tablas del inventario y los candidatos de alternativas; estos
+no se fusionan automáticamente. Los CSV anteponen un apóstrofo a celdas que
+podrían interpretarse como fórmulas. Una mención explícita de «24/7» solo
+produce una modalidad *candidata*: no demuestra continuidad. Los contenidos
+VOD permanecen separados y todos los registros se mantienen pendientes de prueba
+y autorización. Las comprobaciones aplazadas y las clasificaciones insuficientes
+siguen siendo pendientes, aunque las exportaciones se hayan generado.
 
 ```sh
 mkdir -m 700 /ruta/privada/m3ua-cleaning

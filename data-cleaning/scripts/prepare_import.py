@@ -81,8 +81,8 @@ def reconcile(output, config, scopes, inventory_path):
             raise ValueError(f"La configuración cambió desde la captura: {source}")
     if not manifest.get("historical_inventory_sha256"):
         raise ValueError("Falta el inventario histórico para conciliar los respaldos")
-    if not manifest.get("historical_copies") or not manifest.get("historical_captures"):
-        raise ValueError("Faltan copias o capturas históricas en el manifiesto")
+    if not manifest.get("historical_copies"):
+        raise ValueError("Faltan copias históricas en el manifiesto")
     inventory_path = Path(inventory_path)
     if (inventory_path.is_symlink() or not inventory_path.is_file()
             or inventory_path.stat().st_uid != os.getuid() or stat.S_IMODE(inventory_path.stat().st_mode) & 0o077):
