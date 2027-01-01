@@ -17,10 +17,11 @@ import { acceptReviewChannel, channelConflicts, confirmJsonChannelPlayback, edit
 import { createContentSource, readContentSources, sourceTvChannels, sourceUrl, sourceVodEntries, updateContentSource } from '../src/modules/catalog/contentSources';
 import type { ContentDestination } from '../src/modules/catalog/contentSources';
 import { visibleOriginalVod } from '../src/shared/vodModel';
-import { POST as importSource } from '../app/api/sources/import/route';
-import { POST as prepareSourcePlayback } from '../app/api/sources/playback/route';
+import { POST as importSource } from '../src/backend/controllers/sources/import';
+import { POST as prepareSourcePlayback } from '../src/backend/controllers/sources/playback';
 import { allowedSourceRequest } from '../src/backend/services/sourceRequest';
-import { combineIndividuals, createIndividual, detectIndividualFormat, importIndividuals, individualDuplicates, individualFile, individualLiveChannels, individualVodEntries, initialIndividuals, readIndividualFile, readIndividuals } from '../src/modules/catalog/individualCatalog';
+import { combineIndividuals, createIndividual, detectIndividualFormat, importIndividuals, individualDuplicates, individualFile, individualLiveChannels, individualVodEntries, readIndividualFile, readIndividuals } from '../src/modules/catalog/individualCatalog';
+import { initialIndividuals } from '../src/backend/services/individualSeeds';
 import type { IndividualType } from '../src/modules/catalog/individualCatalog';
 import { playbackType } from '../src/shared/playbackFormat';
 import { radioChannels } from '../src/modules/radio/channels';
@@ -137,6 +138,37 @@ test('radio combina fuentes e individuales sin habilitar emisoras desactivadas',
   const view = radioChannels([source], [record, { ...record, id: 'disabled', enabled: false }]);
   assert.equal(view.channels.length, 2);
   assert.ok(view.channels.every(channel => channel.directPlayback && view.availability[channel.id]));
+});
+
+test('catálogos históricos conservan TV y radio con URLs separadas y procedencia', () => {
+  const records = initialIndividuals();
+  const tv = records.filter(record => record.type === 'live_tv');
+  const radio = records.filter(record => record.type === 'radio' && record.enabled);
+  assert.ok(tv.length > 0 && radio.length > 0);
+  const tvUrls = new Set(tv.flatMap(record => (record.streamAlternatives || [{ url: record.streamUrl }]).map(item => item.url)));
+  const radioUrls = new Set(radio.flatMap(record => (record.streamAlternatives || [{ url: record.streamUrl }]).map(item => item.url)));
+  assert.ok([...tvUrls].every(url => !radioUrls.has(url)));
+  assert.ok([...tv, ...radio].every(record => record.status === 'pending' && !record.playbackVerified));
+  assert.ok(radio.some(record => (record.provenance?.length || 0) > 1));
+  const radioView = radioChannels([], records);
+  assert.ok(radioView.channels.length > 0);
+  assert.ok(radioView.channels.every(channel => channel.directPlayback && radioUrls.has(channel.url)));
+  const alternative = radioView.channels.find(channel => channel.alternatives.length > 1);
+  assert.ok(alternative);
+  assert.ok(alternative.alternatives.every(item => radioUrls.has(item.url) && radioView.availability[item.id]));
+});
+
+test('catálogo individual conserva y valida procedencia y alternativas', () => {
+  const record = individualFixture('radio', 'https://example.invalid/a.m3u8');
+  const parsed = readIndividuals(JSON.stringify([{ ...record,
+    provenance: [{ sourceId: 'origen-a', originalId: 'radio-a' }, { sourceId: 'origen-b', originalId: 'radio-b' }],
+    streamAlternatives: [{ url: record.streamUrl, sourceIds: ['origen-a'] }, { url: 'https://example.invalid/b.m3u8', sourceIds: ['origen-b'] }],
+  }]))[0];
+  assert.equal(parsed.provenance?.length, 2);
+  assert.equal(individualLiveChannels([parsed], 'radio').channels[0].alternatives.length, 2);
+  assert.throws(() => readIndividuals(JSON.stringify([{ ...parsed,
+    streamAlternatives: [{ url: 'https://user:pass@example.invalid/a', sourceIds: ['origen-a'] }],
+  }])));
 });
 
 test('fuentes ficticias alimentan exclusivamente su destino y conservan sus datos tras recargar', () => {
@@ -615,8 +647,8 @@ test('incluye RTP Bolivia sin descartar otros flujos con el mismo nombre', async
     assert.equal(matches.length, 2);
     assert.ok(matches.some(channel => channel.url === 'https://rtp.noxun.net/hls720/stream3.m3u8' && channel.sourceIds.includes('manual')));
     assert.ok(matches.some(channel => channel.url === 'https://example.test/other-rtp.m3u8' && channel.sourceIds.includes('original')));
-    assert.equal((await getCatalog(false, [])).channels.length, 0);
-    assert.equal((await getCatalog(false, ['original'])).channels.some(channel => channel.url === 'https://rtp.noxun.net/hls720/stream3.m3u8'), false);
+    assert.equal((await getCatalog(false, [], async () => playlist)).channels.length, 0);
+    assert.equal((await getCatalog(false, ['original'], async () => playlist)).channels.some(channel => channel.url === 'https://rtp.noxun.net/hls720/stream3.m3u8'), false);
 });
 
 test('descarga fuentes registradas con host restringido y rechaza listas parciales o inválidas', async () => {
@@ -651,7 +683,7 @@ test('actualiza fuentes individuales y masivas y conserva las demás ante un fal
     assert.equal(all.channels.length, 1);
     assert.deepEqual(all.channels[0].sourceIds, ['spain', 'brazil']);
     assert.ok(all.warnings.some(warning => warning.includes('España')));
-    assert.equal((await getCatalog(false, ['brazil'])).channels[0].sourceIds.includes('spain'), false);
+    assert.equal((await getCatalog(false, ['brazil'], fetchSource)).channels[0].sourceIds.includes('spain'), false);
 });
 
 test('una actualización espera la carga en curso y después vuelve a descargar las fuentes', async () => {

@@ -13,7 +13,7 @@ export function useContentSources() {
 
   useEffect(() => {
     const read = () => {
-      try { setSources(readContentSources(localStorage.getItem(contentSourcesKey))); writable.current = true; setError(''); }
+      try { setSources(readContentSources(localStorage.getItem(contentSourcesKey))); writable.current = false; setError(''); }
       catch { writable.current = false; setError('No se pudieron leer las fuentes guardadas. No se modificarán los datos.'); }
       setReady(true);
     };
@@ -24,7 +24,7 @@ export function useContentSources() {
   }, []);
 
   const update = useCallback((operation: (sources: ContentSource[]) => ContentSource[]) => {
-    if (!writable.current) { setError('El almacenamiento local no está disponible.'); return false; }
+    if (!writable.current) { setError('El guardado local administrativo está deshabilitado para proteger la privacidad.'); return false; }
     try {
       const current = readContentSources(localStorage.getItem(contentSourcesKey));
       const next = readContentSources(JSON.stringify(operation(current)));

@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "description": "Proyección de claves y comprobaciones para validar el diseño en memoria; no es una migración.",
+  "tables": {
+    "stations": {
+      "required": ["id"],
+      "unique": [["id"]]
+    },
+    "stream_urls": {
+      "required": ["id"],
+      "unique": [["id"]]
+    },
+    "station_streams": {
+      "required": ["station_id", "stream_url_id"],
+      "unique": [["station_id", "stream_url_id"]],
+      "foreignKeys": [
+        {"columns": ["station_id"], "table": "stations", "references": ["id"]},
+        {"columns": ["stream_url_id"], "table": "stream_urls", "references": ["id"]}
+      ]
+    },
+    "url_fingerprints": {
+      "required": ["id"],
+      "unique": [["id"], ["id", "stream_url_id"]],
+      "foreignKeys": [
+        {"columns": ["stream_url_id"], "table": "stream_urls", "references": ["id"]}
+      ]
+    },
+    "audit_work_items": {
+      "required": ["id", "fingerprint_id"],
+      "unique": [["id"], ["id", "stream_url_id"]],
+      "foreignKeys": [
+        {"columns": ["fingerprint_id"], "table": "url_fingerprints", "references": ["id"]},
+        {"columns": ["fingerprint_id", "stream_url_id"], "table": "url_fingerprints", "references": ["id", "stream_url_id"]}
+      ]
+    },
+    "audit_results": {
+      "required": ["id", "work_item_id", "attempt_no"],
+      "evidenceColumns": ["connection_result", "manifest_result", "segment_result"],
+      "unique": [["id"], ["id", "stream_url_id"], ["work_item_id", "attempt_no"]],
+      "foreignKeys": [
+        {"columns": ["work_item_id"], "table": "audit_work_items", "references": ["id"]},
+        {"columns": ["work_item_id", "stream_url_id"], "table": "audit_work_items", "references": ["id", "stream_url_id"]}
+      ]
+    },
+    "playback_attempts": {
+      "required": ["id", "request_key", "station_id", "stream_url_id"],
+      "unique": [["id"], ["request_key"], ["id", "station_id", "stream_url_id"]],
+      "foreignKeys": [
+        {"columns": ["station_id", "stream_url_id"], "table": "station_streams", "references": ["station_id", "stream_url_id"]}
+      ]
+    },
+    "playback_observations": {
+      "required": ["id", "attempt_id", "station_id", "stream_url_id", "revision"],
+      "evidenceColumns": ["playback_start_result", "playback_continuity_result", "video_image_result", "human_audible_result"],
+      "unique": [["id"], ["attempt_id", "revision"], ["id", "station_id", "stream_url_id"]],
+      "positiveIntegers": ["revision"],
+      "foreignKeys": [
+        {"columns": ["station_id", "stream_url_id"], "table": "station_streams", "references": ["station_id", "stream_url_id"]},
+        {"columns": ["attempt_id", "station_id", "stream_url_id"], "table": "playback_attempts", "references": ["id", "station_id", "stream_url_id"]}
+      ]
+    },
+    "authorization_assessments": {
+      "required": ["id", "station_id", "coverage"],
+      "unique": [["id"], ["id", "station_id", "coverage"], ["id", "station_id", "stream_url_id"]],
+      "foreignKeys": [
+        {"columns": ["station_id"], "table": "stations", "references": ["id"]},
+        {"columns": ["station_id", "stream_url_id"], "table": "station_streams", "references": ["station_id", "stream_url_id"]}
+      ],
+      "checks": [
+        {"name": "authorization_coverage", "any": [
+          {"equals": {"coverage": "station"}, "null": ["stream_url_id"]},
+          {"equals": {"coverage": "stream"}, "notNull": ["stream_url_id"]}
+        ]}
+      ]
+    },
+    "station_status_events": {
+      "required": ["id", "station_id"],
+      "unique": [["id"]],
+      "foreignKeys": [
+        {"columns": ["station_id"], "table": "stations", "references": ["id"]},
+        {"columns": ["station_id", "stream_url_id"], "table": "station_streams", "references": ["station_id", "stream_url_id"]},
+        {"columns": ["playback_observation_id", "station_id", "stream_url_id"], "table": "playback_observations", "references": ["id", "station_id", "stream_url_id"]},
+        {"columns": ["audit_result_id", "stream_url_id"], "table": "audit_results", "references": ["id", "stream_url_id"]},
+        {"columns": ["authorization_assessment_id", "station_id", "authorization_coverage"], "table": "authorization_assessments", "references": ["id", "station_id", "coverage"]},
+        {"columns": ["authorization_assessment_id", "station_id", "authorization_stream_url_id"], "table": "authorization_assessments", "references": ["id", "station_id", "stream_url_id"]}
+      ],
+      "checks": [
+        {"name": "observation_requires_stream", "any": [
+          {"null": ["playback_observation_id"]},
+          {"notNull": ["playback_observation_id", "stream_url_id"]}
+        ]},
+        {"name": "audit_requires_stream", "any": [
+          {"null": ["audit_result_id"]},
+          {"notNull": ["audit_result_id", "stream_url_id"]}
+        ]},
+        {"name": "authorization_fields", "any": [
+          {"null": ["authorization_assessment_id", "authorization_coverage", "authorization_stream_url_id"]},
+          {"notNull": ["authorization_assessment_id"], "equals": {"authorization_coverage": "station"}, "null": ["authorization_stream_url_id"]},
+          {"notNull": ["authorization_assessment_id", "stream_url_id", "authorization_stream_url_id"], "equals": {"authorization_coverage": "stream"}, "same": [["stream_url_id", "authorization_stream_url_id"]]}
+        ]}
+      ]
+    }
+  }
+}

@@ -2,4 +2,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
-export { GET } from '../../../../src/backend/controllers/vod/media';
+import { adminResource } from '../../../../src/backend/services/privateResponse';
+import { GET as media } from '../../../../src/backend/controllers/vod/media';
+
+export const GET = adminResource(media);

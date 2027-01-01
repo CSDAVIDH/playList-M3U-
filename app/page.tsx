@@ -1,3 +1,4 @@
-"use client";
-
-export { default } from "@/frontend/M3uaApp";
+import Home from '@/frontend/M3uaApp';
+export default function Page() {
+  return <Home />;
+}

@@ -1,0 +1,24 @@
+name: m3ua-postgres
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: m3ua-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: m3ua
+      POSTGRES_DB: m3ua
+      POSTGRES_PASSWORD: ${M3UA_POSTGRES_PASSWORD:?Configure M3UA_POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - m3ua-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U m3ua -d m3ua"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  m3ua-postgres-data:
+    name: m3ua-postgres-data

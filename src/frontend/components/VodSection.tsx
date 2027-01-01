@@ -48,7 +48,7 @@ function formatDuration(seconds: number): string {
 export default function VodSection({ search, view, localItems, disabledOriginalViews }: Props) {
   const { selected, setSelected, enabled, source, items: serverItems, availability, error, warning, loading, checking, paused, completed, total, pause, resume, stop, manualId, load, checkAll, checkOne, updatedAt } = useVodCatalog();
   const items = useMemo(() => [...serverItems.filter(item => visibleOriginalVod(item, disabledOriginalViews)), ...localItems], [serverItems, localItems, disabledOriginalViews]);
-  const { library, ready: libraryReady, error: libraryError, toggle, record } = useVodLibrary();
+  const { library, ready: libraryReady, error: libraryError, toggle } = useVodLibrary();
   const [kind, setKind] = useState('all');
   const [category, setCategory] = useState('');
   const [provider, setProvider] = useState('');
@@ -283,8 +283,7 @@ export default function VodSection({ search, view, localItems, disabledOriginalV
             <button type="button" className="vod-close" onClick={closePlayer}>Cerrar reproductor</button>
           </div>
           <Player key={playing.instance} streamUrl={playing.streamUrl || `/api/vod/media?id=${encodeURIComponent(playing.item.id)}`}
-            sourceType={playbackType({ declared: playing.item.format })} inspectionUrl={playing.item.localSource ? undefined : `/api/media-info?kind=vod&id=${encodeURIComponent(playing.item.id)}`} resumeAt={playing.resumeAt}
-            onProgress={(position, duration, completed) => record(playing.item.id, position, duration, completed)} />
+            sourceType={playbackType({ declared: playing.item.format })} inspectionUrl={playing.item.localSource ? undefined : `/api/media-info?kind=vod&id=${encodeURIComponent(playing.item.id)}`} resumeAt={playing.resumeAt} />
           {queueIndex >= 0 && <div className="vod-episode-navigation">
             <button type="button" disabled={queueIndex === 0} onClick={() => startPlaying(queue[queueIndex - 1])}>Episodio anterior</button>
             <button type="button" disabled={queueIndex === queue.length - 1} onClick={() => startPlaying(queue[queueIndex + 1])}>Siguiente episodio</button>

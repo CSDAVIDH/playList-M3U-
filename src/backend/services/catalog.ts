@@ -6,6 +6,7 @@ import { fetchRegisteredTvPlaylist } from '../integrations/playlist';
 import { acquireLocal } from './localLimits';
 import { tvSources, TvSourceId } from '../../modules/tv/tvSources';
 import type { CatalogChannel, SourceImportState } from '../../shared/types/tvCatalog';
+import { readRecoveredEntries, recoveredId, recoveredPublicStations } from './recoveredCatalog';
 type Source = { id: TvSourceId; name: string; enabledByDefault: boolean } & ({ url: string; country?: string; language?: string } | { channels: Channel[] });
 
 const sources: Source[] = tvSources.map(source => source.id === 'manual'
@@ -95,7 +96,7 @@ async function loadSource(source: Source, refresh: boolean, fetchSource: (id: Tv
   finally { sourceLoading.delete(source.url); }
 }
 
-export async function getCatalog(refresh = false, enabledIds?: TvSourceId[], fetchSource = fetchRegisteredTvPlaylist): Promise<Catalog> {
+async function getRemoteCatalog(refresh = false, enabledIds?: TvSourceId[], fetchSource = fetchRegisteredTvPlaylist): Promise<Catalog> {
   const enabled = enabledIds === undefined ? sources.filter(source => source.enabledByDefault) : sources.filter(source => enabledIds.includes(source.id));
   const key = enabled.map(source => source.id).join(',');
   const cached = catalogCache.get(key);
@@ -104,8 +105,9 @@ export async function getCatalog(refresh = false, enabledIds?: TvSourceId[], fet
   if (pending) {
     if (refresh && !pending.refresh) {
       await pending.promise;
-      return getCatalog(true, enabledIds, fetchSource);
+      return getRemoteCatalog(true, enabledIds, fetchSource);
     }
+
     return pending.promise;
   }
   const promise = (async () => {
@@ -118,7 +120,7 @@ export async function getCatalog(refresh = false, enabledIds?: TvSourceId[], fet
       }
       const previous = 'url' in source ? cachedSources.get(source.url) : undefined;
       warnings.push(`${source.name}: no se pudo actualizar${previous ? '; se conserva la copia anterior' : ''}.`);
-      console.error(`Error al cargar ${source.name}:`, result.reason);
+      console.error(`Error al cargar ${source.name}.`);
       return previous || [];
     });
     const manualIndex = enabled.findIndex(source => source.id === 'manual');
@@ -146,4 +148,21 @@ export async function getCatalog(refresh = false, enabledIds?: TvSourceId[], fet
   } finally {
     loading.delete(key);
   }
+}
+
+export async function getCatalog(refresh = false, enabledIds?: TvSourceId[], fetchSource?: (id: TvSourceId) => Promise<string>): Promise<Catalog> {
+  if (fetchSource) return getRemoteCatalog(refresh, enabledIds, fetchSource);
+  const selected = enabledIds === undefined || enabledIds.length === tvSources.length ? undefined :
+    [...enabledIds, ...(enabledIds.includes('original') ? ['backup-original', 'backup-added'] : [])];
+  const stations = recoveredPublicStations(readRecoveredEntries(), selected);
+  const channels: CatalogChannel[] = stations.map(station => {
+    const id = recoveredId(station.type, station.streamUrl);
+    return [{
+      id, name: station.name, url: station.streamUrl, tvgLogo: station.logo || undefined,
+      language: station.language || undefined, groupTitle: station.category || undefined,
+      countries: station.country ? [station.country] : [], categories: station.category ? [station.category] : [],
+      sourceIds: [], alternatives: [{ id, url: station.streamUrl, sourceIds: [] }],
+    }];
+  }).flat();
+  return { channels, warnings: [], version: createHash('sha256').update(JSON.stringify(stations)).digest('hex'), sourceStates: {} };
 }

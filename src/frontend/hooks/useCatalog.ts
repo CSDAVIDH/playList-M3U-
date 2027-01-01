@@ -2,18 +2,30 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CatalogChannel, SourceImportState } from '../../shared/types/tvCatalog';
+import type { PublicStation } from '../../shared/types/publicStation';
 import type { JobResult, TvJob } from '../../shared/types/tvJobs';
 import { requestCheck } from '../../shared/requestCheck';
 import { isTvSourceId, tvSources, TvSourceId } from '../../modules/tv/tvSources';
 import { useVerificationQueue } from './useVerificationQueue';
-import { combineStoredTvAvailability, confirmTvPlayback, mergeTvResult, readTvAvailability, tvAvailabilityKey } from '../../modules/tv/tvAvailability';
+import { mergeTvResult } from '../../modules/tv/tvAvailability';
 import type { TvAvailability } from '../../modules/tv/tvAvailability';
 
-type CatalogResponse = { channels: CatalogChannel[]; total: number; version: string; warnings: string[]; sourceStates: Partial<Record<TvSourceId, SourceImportState>> };
 type QueueMode = 'loading' | 'local' | 'persistent';
+const sourcePreferenceKey = 'm3ua-tv-sources-v2';
+
+async function publicChannel(station: PublicStation): Promise<CatalogChannel> {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${station.type}\n${station.streamUrl}`));
+  const id = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  return {
+    id, name: station.name, url: station.streamUrl, tvgLogo: station.logo || undefined,
+    language: station.language || undefined, groupTitle: station.category || undefined,
+    countries: station.country ? [station.country] : [], categories: station.category ? [station.category] : [],
+    sourceIds: [], alternatives: [{ id, url: station.streamUrl, sourceIds: [] }],
+  };
+}
 
 export function useCatalog() {
-  const [sourceIds, setSourceIds] = useState<TvSourceId[]>(() => tvSources.filter(source => source.enabledByDefault).map(source => source.id));
+  const [sourceIds, setSourceIds] = useState<TvSourceId[]>(() => tvSources.map(source => source.id));
   const [preferencesReady, setPreferencesReady] = useState(false);
   const [preferenceError, setPreferenceError] = useState('');
   const [sourceStates, setSourceStates] = useState<Partial<Record<TvSourceId, SourceImportState>>>({});
@@ -21,16 +33,15 @@ export function useCatalog() {
   const sourceIdsRef = useRef(sourceIds);
   sourceIdsRef.current = sourceIds;
   const [channels, setChannels] = useState<CatalogChannel[]>([]);
+  const [radioChannels, setRadioChannels] = useState<CatalogChannel[]>([]);
   const [availability, setAvailability] = useState<TvAvailability>({});
-  const [availabilityReady, setAvailabilityReady] = useState(false);
-  const [availabilityError, setAvailabilityError] = useState('');
-  const availabilityRef = useRef(availability);
-  availabilityRef.current = availability;
+  const availabilityError = '';
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [manualId, setManualId] = useState<string | null>(null);
   const [mode, setMode] = useState<QueueMode>('loading');
+  const [ownerSession, setOwnerSession] = useState(false);
   const [job, setJob] = useState<TvJob | null>(null);
   const [localJob, setLocalJob] = useState<TvJob | null>(null);
   const [starting, setStarting] = useState(false);
@@ -83,26 +94,23 @@ export function useCatalog() {
     setLoading(true);
     setError('');
     try {
-      const readPage = async (params: URLSearchParams): Promise<CatalogResponse> => {
+      const readPage = async (params: URLSearchParams): Promise<PublicStation[]> => {
         const response = await fetch(`/api/catalog?${params}`, { signal: controller.signal, cache: 'no-store' });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'No se pudo cargar el catálogo.');
-        return result as CatalogResponse;
+        if (!Array.isArray(result)) throw new Error('El catálogo recibido no es válido.');
+        return result;
       };
       const firstParams = new URLSearchParams({ sources: sourceIds.join(',') });
       if (refresh) firstParams.set('refresh', '1');
-      const first = await readPage(firstParams);
-      setSourceStates(previous => ({ ...previous, ...first.sourceStates }));
-      const all = [...first.channels];
-      const sourceWarnings = new Set(first.warnings);
-      while (all.length < first.total) {
-        const page = await readPage(new URLSearchParams({ offset: String(all.length), version: first.version, sources: sourceIds.join(',') }));
-        if (!page.channels.length) throw new Error('El catálogo quedó incompleto. Vuelve a actualizar las listas.');
-        all.push(...page.channels);
-        page.warnings.forEach(warning => sourceWarnings.add(warning));
-      }
-      setChannels(all);
-      setWarnings([...sourceWarnings]);
+      const stations = await readPage(firstParams);
+      const [tv, radio] = await Promise.all([
+        Promise.all(stations.filter(station => station.type === 'tv').map(publicChannel)),
+        Promise.all(stations.filter(station => station.type === 'radio').map(publicChannel)),
+      ]);
+      setChannels(tv);
+      setRadioChannels(radio);
+      setWarnings([]);
     } catch (reason) {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Error al cargar las listas.');
     } finally {
@@ -114,12 +122,21 @@ export function useCatalog() {
     setRefreshingSource(id);
     setError('');
     try {
-      const params = new URLSearchParams({ sources: id, refresh: '1' });
-      const response = await fetch(`/api/catalog?${params}`, { cache: 'no-store' });
-      const result: CatalogResponse & { error?: string } = await response.json();
-      if (!response.ok) throw new Error(result.error || 'No se pudo actualizar la fuente.');
-      setSourceStates(previous => ({ ...previous, ...result.sourceStates }));
-      setWarnings(result.warnings);
+      const response = await fetch('/api/admin/staging', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'refresh', sourceId: id }),
+      });
+      const result: { outcome?: string; error?: string; checkedAt?: string; entries?: number } = await response.json();
+      if (!response.ok || !['valid', 'manual_reference'].includes(result.outcome || '') ||
+          typeof result.checkedAt !== 'string' || typeof result.entries !== 'number' ||
+          !Number.isSafeInteger(result.entries) || result.entries < 0) {
+        throw new Error(result.error || 'La fuente no devolvió una lista válida; se conserva la captura anterior.');
+      }
+      const checkedAt = result.checkedAt;
+      const count = result.entries;
+      setSourceStates(previous => ({ ...previous, [id]: {
+        status: 'ok', checkedAt, updatedAt: checkedAt, count,
+      } }));
       if (sourceIds.includes(id)) await load();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'No se pudo actualizar la fuente.');
@@ -173,40 +190,9 @@ export function useCatalog() {
     }
   }, [manualId]);
 
-  const playbackStarted = useCallback((id: string) => {
-    const playedAt = new Date().toISOString();
-    setAvailability(previous => ({ ...previous, [id]: confirmTvPlayback(previous[id], playedAt) }));
-  }, []);
-
   useEffect(() => {
     try {
-      const stored = readTvAvailability(localStorage.getItem(tvAvailabilityKey));
-      setAvailability(previous => combineStoredTvAvailability(stored, previous));
-      setAvailabilityReady(true);
-    } catch (reason) {
-      setAvailabilityError(reason instanceof Error ? reason.message : 'No se pudieron recuperar los estados de TV.');
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!availabilityReady) return;
-    const save = () => {
-      try {
-        const stored = readTvAvailability(localStorage.getItem(tvAvailabilityKey));
-        localStorage.setItem(tvAvailabilityKey, JSON.stringify({ version: 2, entries: combineStoredTvAvailability(stored, availabilityRef.current) }));
-        setAvailabilityError('');
-      } catch {
-        setAvailabilityError('No se pudieron guardar los estados de TV en este navegador; se mantienen solo en memoria.');
-      }
-    };
-    const timer = setTimeout(save, 1000);
-    window.addEventListener('pagehide', save);
-    return () => { clearTimeout(timer); window.removeEventListener('pagehide', save); };
-  }, [availability, availabilityReady]);
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem('m3ua-tv-sources');
+      const saved = localStorage.getItem(sourcePreferenceKey);
       if (saved !== null) {
         const parsed: unknown = JSON.parse(saved);
         if (!Array.isArray(parsed) || !parsed.every((id: unknown) => typeof id === 'string' && isTvSourceId(id))) {
@@ -228,10 +214,12 @@ export function useCatalog() {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
+      clearTimeout(timer);
       try {
         const sessionResponse = await fetch('/api/admin/session', { cache: 'no-store', signal: controller.signal });
         const session: { authenticated?: boolean } = await sessionResponse.json();
         if (!sessionResponse.ok) throw new Error('No se pudo consultar la sesión administrativa.');
+        setOwnerSession(session.authenticated === true);
         if (!session.authenticated) {
           setMode('local');
           setJob(null);
@@ -268,13 +256,15 @@ export function useCatalog() {
         timer = setTimeout(poll, body.job && offsetRef.current < body.job.processed ? 0 : 3000);
       } catch (reason) {
         if (!controller.signal.aborted) {
+          setOwnerSession(false);
           setError(reason instanceof Error ? reason.message : 'No se pudo consultar el trabajo.');
           timer = setTimeout(poll, 10000);
         }
       }
     };
     void poll();
-    return () => { controller.abort(); clearTimeout(timer); };
+    window.addEventListener('m3ua:admin-session-changed', poll);
+    return () => { controller.abort(); clearTimeout(timer); window.removeEventListener('m3ua:admin-session-changed', poll); };
   }, []);
 
   const changeSources = useCallback((ids: TvSourceId[]) => {
@@ -283,13 +273,14 @@ export function useCatalog() {
     stopLocal();
     setLocalJob(null);
     setChannels([]);
+    setRadioChannels([]);
     setSourceIds(ids);
-    try { localStorage.setItem('m3ua-tv-sources', JSON.stringify(ids)); setPreferenceError(''); }
+    try { localStorage.setItem(sourcePreferenceKey, JSON.stringify(ids)); setPreferenceError(''); }
     catch { setPreferenceError('No se pudo guardar la selección de fuentes en este navegador.'); }
   }, [stopLocal]);
 
   return {
-    channels, availability, warnings, error, loading, checking: starting || localQueue.checking || (mode === 'persistent' && (job?.status === 'pending' || job?.status === 'processing')),
-    manualId, load, refreshSource, refreshingSource, sourceStates, preferenceError, availabilityError, checkAll, checkOne, playbackStarted, sourceIds, changeSources, mode, job: mode === 'local' ? localJob : job,
+    channels, radioChannels, availability, warnings, error, loading, checking: starting || localQueue.checking || (mode === 'persistent' && (job?.status === 'pending' || job?.status === 'processing')),
+    manualId, ownerSession, load, refreshSource, refreshingSource, sourceStates, preferenceError, availabilityError, checkAll, checkOne, sourceIds, changeSources, mode, job: mode === 'local' ? localJob : job,
   };
 }

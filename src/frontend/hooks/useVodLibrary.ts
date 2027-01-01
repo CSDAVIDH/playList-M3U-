@@ -1,10 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { emptyLibrary, readLibrary, toggleFavorite, updateWatchProgress } from '../../shared/vodLibrary';
+import { emptyLibrary, readLibrary, toggleFavorite } from '../../shared/vodLibrary';
 import type { VodLibrary } from '../../shared/vodLibrary';
 
-const storageKey = 'm3ua:vod-library:v1';
+const legacyKey = 'm3ua:vod-library:v1';
+const storageKey = 'm3ua:vod-favorites:v1';
 
 export function useVodLibrary() {
   const [library, setLibrary] = useState<VodLibrary>(emptyLibrary);
@@ -16,7 +17,8 @@ export function useVodLibrary() {
   useEffect(() => {
     const read = () => {
       try {
-        const next = readLibrary(window.localStorage.getItem(storageKey));
+        const saved = window.localStorage.getItem(storageKey);
+        const next = { ...readLibrary(saved === null ? window.localStorage.getItem(legacyKey) : saved), history: {} };
         current.current = next;
         setLibrary(next);
         writable.current = true;
@@ -28,7 +30,7 @@ export function useVodLibrary() {
       setReady(true);
     };
     read();
-    const sync = (event: StorageEvent) => { if (event.key === storageKey || event.key === null) read(); };
+    const sync = (event: StorageEvent) => { if (event.key === storageKey || event.key === legacyKey || event.key === null) read(); };
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
   }, []);
@@ -49,9 +51,5 @@ export function useVodLibrary() {
   }, []);
 
   const toggle = useCallback((key: string) => save(toggleFavorite(current.current, key)), [save]);
-  const record = useCallback((id: string, position: number, duration: number, completed: boolean) => {
-    save(updateWatchProgress(current.current, id, position, duration, completed, Date.now()));
-  }, [save]);
-
-  return { library, ready, error, toggle, record };
+  return { library, ready, error, toggle };
 }

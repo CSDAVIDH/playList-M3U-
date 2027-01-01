@@ -12,6 +12,8 @@ export type JsonChannel = {
   streamUrl: string;
   epgId: string | null;
   source: { id: string; originalId: string | null };
+  provenance?: { sourceId: string; originalId: string | null }[];
+  streamAlternatives?: { url: string; sourceIds: string[] }[];
   status: TvStatus;
   lastChecked: string | null;
   lastSuccessfulCheck: string | null;
@@ -90,6 +92,33 @@ function history(value: unknown): JsonChannel['history'] {
   });
 }
 
+function provenance(value: unknown): NonNullable<JsonChannel['provenance']> {
+  if (!Array.isArray(value) || value.length > 100) throw new Error('La procedencia adicional no es válida.');
+  return value.map(item => {
+    const entry = object(item, 'procedencia');
+    return { sourceId: identifier(entry.sourceId, 'procedencia.sourceId').trim(),
+      originalId: entry.originalId == null ? null : identifier(entry.originalId, 'procedencia.originalId') };
+  });
+}
+
+function streamAlternatives(value: unknown, mainUrl: string): NonNullable<JsonChannel['streamAlternatives']> {
+  if (!Array.isArray(value) || !value.length || value.length > 100) throw new Error('Las alternativas no son válidas.');
+  const entries = value.map(item => {
+    const entry = object(item, 'alternativa');
+    if (!Array.isArray(entry.sourceIds) || !entry.sourceIds.length || entry.sourceIds.length > 100) {
+      throw new Error('Las fuentes de la alternativa no son válidas.');
+    }
+    return { url: mediaUrl(entry.url, 'alternativa.url'),
+      sourceIds: entry.sourceIds.map(id => identifier(id, 'alternativa.sourceId').trim()) };
+  });
+  if (entries[0].url !== mainUrl || new Set(entries.map(entry => {
+    const url = new URL(entry.url);
+    url.hash = '';
+    return url.href;
+  })).size !== entries.length) throw new Error('Las alternativas contienen URLs repetidas o una URL principal distinta.');
+  return entries;
+}
+
 export function parseJsonChannel(value: unknown): JsonChannel {
   const entry = object(value, 'Canal');
   const source = object(entry.source, 'source');
@@ -102,6 +131,7 @@ export function parseJsonChannel(value: unknown): JsonChannel {
   if (!Number.isSafeInteger(unreachable) || Number(unreachable) < 0) throw new Error('consecutiveUnreachableChecks no es válido.');
   const lastChecked = date(entry.lastChecked, 'lastChecked');
   const lastPlayedAt = date(entry.lastPlayedAt ?? null, 'lastPlayedAt');
+  const streamUrl = mediaUrl(entry.streamUrl, 'streamUrl');
   return {
     id: identifier(entry.id, 'id').trim(),
     name: text(entry.name, 'name'),
@@ -110,12 +140,14 @@ export function parseJsonChannel(value: unknown): JsonChannel {
     category: optionalText(entry.category, 'category'),
     language: optionalText(entry.language, 'language'),
     logo: entry.logo === null ? null : mediaUrl(entry.logo, 'logo'),
-    streamUrl: mediaUrl(entry.streamUrl, 'streamUrl'),
+    streamUrl,
     epgId: optionalText(entry.epgId, 'epgId'),
     source: {
       id: identifier(source.id, 'source.id').trim(),
       originalId: source.originalId === null || source.originalId === undefined ? null : identifier(source.originalId, 'source.originalId'),
     },
+    ...(entry.provenance === undefined ? {} : { provenance: provenance(entry.provenance) }),
+    ...(entry.streamAlternatives === undefined ? {} : { streamAlternatives: streamAlternatives(entry.streamAlternatives, streamUrl) }),
     status: lastChecked || (entry.status === 'active' && lastPlayedAt) ? entry.status : 'pending',
     lastChecked,
     lastSuccessfulCheck: date(entry.lastSuccessfulCheck, 'lastSuccessfulCheck'),

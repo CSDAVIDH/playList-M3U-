@@ -210,9 +210,13 @@ export function sourceTvChannels(sources: ContentSource[], destination: 'live_tv
     const source = managed.find(item => item.id === channel.localChannel?.source.id);
     if (!source || !channel.localChannel) throw new Error('El canal no pertenece a una fuente habilitada.');
     const id = `source:${source.id}:${channel.localChannel.id}`;
-    states[id] = states[channel.id];
-    delete states[channel.id];
-    return { ...channel, id, alternatives: [{ ...channel.alternatives[0], id }], managedSource: { id: source.id, name: source.name } };
+    const alternatives = channel.alternatives.map((alternative, index) => {
+      const alternativeId = index === 0 ? id : `${id}:${index}`;
+      states[alternativeId] = states[alternative.id];
+      delete states[alternative.id];
+      return { ...alternative, id: alternativeId };
+    });
+    return { ...channel, id, alternatives, managedSource: { id: source.id, name: source.name } };
   });
   return { channels, availability: states };
 }

@@ -15,8 +15,8 @@ export function useJsonCatalog() {
     const read = () => {
       try {
         setCatalog(readJsonCatalog(localStorage.getItem(jsonCatalogKey)));
-        canWrite.current = true;
-        setWritable(true);
+        canWrite.current = false;
+        setWritable(false);
         setError('');
       } catch {
         canWrite.current = false;
@@ -32,7 +32,7 @@ export function useJsonCatalog() {
   }, []);
 
   const update = useCallback((operation: (current: JsonCatalog) => JsonCatalog) => {
-    if (!canWrite.current) { setError('El almacenamiento local no está disponible.'); return; }
+    if (!canWrite.current) { setError('El guardado local administrativo está deshabilitado para proteger la privacidad.'); return; }
     try {
       const current = readJsonCatalog(localStorage.getItem(jsonCatalogKey));
       const next = operation(current);

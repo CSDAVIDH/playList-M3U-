@@ -14,7 +14,7 @@ type Options = {
   notFound: string;
   allowSources?: boolean;
   findUrl: (id: string, sources?: TvSourceId[]) => Promise<string | undefined>;
-  check: (url: string) => Promise<Availability>;
+  check: (url: string, id: string) => Promise<Availability>;
 };
 
 export async function handleAvailability(request: Request, options: Options): Promise<NextResponse> {
@@ -67,7 +67,7 @@ export async function handleAvailability(request: Request, options: Options): Pr
     try {
       const url = await options.findUrl(body.id, sources);
       if (!url) return NextResponse.json({ error: options.notFound }, { status: 404 });
-      const result = await options.check(url);
+      const result = await options.check(url, body.id);
       if (localCache.size >= 10000) {
         const oldest = localCache.keys().next().value;
         if (oldest) localCache.delete(oldest);
@@ -100,7 +100,7 @@ export async function handleAvailability(request: Request, options: Options): Pr
       lease = undefined;
       return NextResponse.json({ error: 'Límite global alcanzado; reintentando.' }, { status: 429, headers: { 'Retry-After': '3' } });
     }
-    const result = await options.check(url);
+    const result = await options.check(url, body.id);
     await redisCommand('SET', key, JSON.stringify(result), 'EX', result.status === 'active' ? 900 : result.status === 'inactive' ? 3600 : 120);
     return NextResponse.json(result);
   } catch {

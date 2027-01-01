@@ -22,12 +22,14 @@ export function localTvChannels(catalog: JsonCatalog): { channels: CatalogChanne
   for (const channel of catalog.channels) {
     if (!channel.enabled) continue;
     const id = `local:${channel.id}`;
+    const alternatives = (channel.streamAlternatives || [{ url: channel.streamUrl, sourceIds: [channel.source.id] }])
+      .map((alternative, index) => ({ ...alternative, id: index === 0 ? id : `${id}:${index}` }));
     channels.push({
       id, name: channel.name, url: channel.streamUrl, tvgLogo: channel.logo || undefined,
       tvgId: channel.epgId || undefined, language: channel.language || undefined,
       groupTitle: channel.category || undefined, categories: channel.category ? [channel.category] : [],
-      countries: channel.country ? [channel.country] : [], sourceIds: [channel.source.id],
-      alternatives: [{ id, url: channel.streamUrl, sourceIds: [channel.source.id] }],
+      countries: channel.country ? [channel.country] : [], sourceIds: channel.provenance?.map(item => item.sourceId) || [channel.source.id],
+      alternatives,
       localChannel: channel,
     });
     availability[id] = {
@@ -38,6 +40,9 @@ export function localTvChannels(catalog: JsonCatalog): { channels: CatalogChanne
       lastPlayedAt: channel.lastPlayedAt || undefined,
       consecutiveFailures: channel.consecutiveFailures,
     };
+    alternatives.slice(1).forEach(alternative => {
+      availability[alternative.id] = { status: 'pending', detail: 'Alternativa pendiente de comprobación.' };
+    });
   }
   return { channels, availability };
 }

@@ -1,9 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import type { LoadPolicy } from 'hls.js';
-import { mediaErrorDetail } from '../../../shared/playbackFormat';
 import type { PlaybackType } from '../../../shared/playbackFormat';
 
 type Props = {
@@ -31,39 +30,26 @@ export default function Player({ streamUrl, sourceType = 'unknown', inspectionUr
   const [resumeWarning, setResumeWarning] = useState('');
   const [resolvedType, setResolvedType] = useState<PlaybackType>(sourceType);
   const [inspecting, setInspecting] = useState(sourceType === 'unknown' && !!inspectionUrl);
-  const [diagnostics, setDiagnostics] = useState<string[]>([]);
   const pendingResume = useRef(resumeAt > 0);
   const lastProgress = useRef(0);
   const started = useRef(false);
   const progressCallback = useRef(onProgress);
   progressCallback.current = onProgress;
-  const recordDiagnostic = useCallback((detail: string) => {
-    setDiagnostics(previous => [...previous.slice(-19), detail]);
-    console.warn('Diagnóstico de reproducción:', detail);
-  }, []);
-
   useEffect(() => {
     if (resolvedType !== 'unknown' || !inspectionUrl) return;
     const controller = new AbortController();
     setInspecting(true);
     fetch(inspectionUrl, { signal: controller.signal, cache: 'no-store' }).then(async response => {
-      const body: { type?: unknown; mime?: unknown; code?: unknown; upstreamStatus?: unknown } = await response.json();
+      const body: { type?: unknown } = await response.json();
       if (controller.signal.aborted) return;
-      const code = typeof body.code === 'string' && /^[a-z_]{1,40}$/.test(body.code) ? body.code : 'unknown';
-      const status = Number.isInteger(body.upstreamStatus) && Number(body.upstreamStatus) >= 100 && Number(body.upstreamStatus) <= 599 ? Number(body.upstreamStatus) : response.status;
-      const mime = typeof body.mime === 'string' && /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(body.mime) ? body.mime : 'no identificado';
       if (response.ok && (body.type === 'hls' || body.type === 'file')) {
-        recordDiagnostic(`Formato detectado: ${body.type}; MIME: ${mime}; HTTP: ${status}.`);
         setResolvedType(body.type);
-      } else {
-        recordDiagnostic(`Formato sin confirmar; código: ${code}; MIME: ${mime}; HTTP: ${status}.`);
       }
     }).catch(error => {
       if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
-      recordDiagnostic('No se pudo consultar el formato: error de conexión.');
     }).finally(() => { if (!controller.signal.aborted) setInspecting(false); });
     return () => controller.abort();
-  }, [inspectionUrl, resolvedType, recordDiagnostic]);
+  }, [inspectionUrl, resolvedType]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -91,7 +77,6 @@ export default function Player({ streamUrl, sourceType = 'unknown', inspectionUr
         setLoading(false);
         if (name === 'NotAllowedError') setError('Pulsa reproducir para comenzar.');
         else if (!video.error) {
-          recordDiagnostic(`Inicio de reproducción fallido: ${name === 'NotSupportedError' ? 'formato no admitido' : 'error de reproducción'}.`);
           setError(name === 'NotSupportedError' ? 'No se pudo abrir este formato en el navegador.' : 'No se pudo iniciar la reproducción.');
         }
       });
@@ -124,18 +109,9 @@ export default function Player({ streamUrl, sourceType = 'unknown', inspectionUr
       });
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (cancelled || data.details === Hls.ErrorDetails.INTERNAL_ABORTED) return;
-        const detail = Object.values(Hls.ErrorDetails).includes(data.details) ? data.details : 'unknown';
-        const status = data.response?.code;
-        recordDiagnostic(`HLS ${data.fatal ? 'fatal' : 'no fatal'}: ${detail}${Number.isInteger(status) && status! >= 100 && status! <= 599 ? `; HTTP ${status}` : ''}.`);
         if (data.fatal) {
           setLoading(false);
-          setError(status === 403 ? 'El proveedor no permite acceder a este flujo.'
-            : status === 404 || status === 410 ? 'El proveedor indica que este flujo no está disponible.'
-              : status === 429 || status === 503 ? 'El proveedor limita o no puede atender la reproducción. Inténtalo más tarde.'
-            : detail === Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR || detail === Hls.ErrorDetails.BUFFER_INCOMPATIBLE_CODECS_ERROR || detail === Hls.ErrorDetails.BUFFER_ADD_CODEC_ERROR
-              ? 'El navegador no pudo configurar los códecs de este flujo HLS.'
-              : /manifest|level|frag.*Load/i.test(detail) ? 'No se pudo cargar el manifiesto o un segmento HLS.'
-                : 'No se pudo reproducir el flujo HLS.');
+          setError('No se pudo reproducir el contenido. Inténtalo de nuevo más tarde.');
         }
       });
 
@@ -147,7 +123,7 @@ export default function Player({ streamUrl, sourceType = 'unknown', inspectionUr
     setLoading(false);
     setError('El navegador no admite este formato.');
     return () => { cancelled = true; };
-  }, [streamUrl, resolvedType, recordDiagnostic]);
+  }, [streamUrl, resolvedType]);
 
   const resume = (video: HTMLVideoElement, finalAttempt: boolean) => {
     if (!pendingResume.current) return;
@@ -202,7 +178,6 @@ export default function Player({ streamUrl, sourceType = 'unknown', inspectionUr
           const code = event.currentTarget.error?.code;
           if (!code || code === 1) return;
           setLoading(false);
-          recordDiagnostic(mediaErrorDetail(code, event.currentTarget.error?.message));
           setError(code === 2 ? 'Error de red al cargar el vídeo.'
             : code === 3 ? 'El navegador no pudo decodificar el vídeo o el audio.'
               : 'No se pudo abrir el contenido; comprueba el formato y la conexión.');
@@ -216,7 +191,6 @@ export default function Player({ streamUrl, sourceType = 'unknown', inspectionUr
       {resolvedType !== 'unknown' && loading && !error && <span className="player-message" role="status">Cargando vídeo...</span>}
       {error && <span className="player-message player-error" role="alert">{error}</span>}
       {resumeWarning && !error && <span className="player-message" role="status">{resumeWarning}</span>}
-      {diagnostics.length > 0 && <details className="player-diagnostics"><summary>Detalles técnicos</summary><ul>{diagnostics.map((detail, index) => <li key={index}>{detail}</li>)}</ul></details>}
     </div>
   );
 }

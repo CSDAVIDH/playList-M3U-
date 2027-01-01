@@ -4,22 +4,21 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CatalogChannel } from "@/shared/types/tvCatalog";
 import { playbackType } from "@/shared/playbackFormat";
 import { useCatalog } from "./hooks/useCatalog";
-import { confirmJsonChannelPlayback, localTvChannels } from "@/modules/catalog/jsonCatalog";
 import { useJsonCatalog } from "./hooks/useJsonCatalog";
 import { prepareContentPlayback, useContentSources } from "./hooks/useContentSources";
-import { sourceTvChannels, sourceVodEntries } from "@/modules/catalog/contentSources";
-import { individualLiveChannels, individualVodEntries } from "@/modules/catalog/individualCatalog";
-import { radioChannels } from "@/modules/radio/channels";
 import { useIndividualCatalog } from "./hooks/useIndividualCatalog";
 import Player from "@/modules/tv/components/Player";
 import ChannelList from "@/modules/tv/components/ChannelList";
 import VodSection from "./components/VodSection";
 import OwnerAccess from "@/modules/administration/components/OwnerAccess";
+import AuditSummaryPanel from "@/modules/administration/components/AuditSummaryPanel";
 import JsonCatalogReview from "@/modules/administration/components/JsonCatalogReview";
 import ContentSourceSettings from "@/modules/administration/components/ContentSourceSettings";
 import IndividualCatalogSettings from "@/modules/administration/components/IndividualCatalogSettings";
 import type { VodView } from "./components/VodSection";
 import { sourceRegistry, tvSources } from "@/modules/tv/tvSources";
+import type { IndividualRecord } from "@/modules/catalog/individualCatalog";
+import type { LocalVodEntry } from "@/modules/catalog/contentSources";
 
 type IconName = "home" | "tv" | "heart" | "grid" | "list" | "search" | "settings";
 type SourceInspection = { checkedAt: string; total: number; titled: number; withPoster: number; duplicateUrls: number };
@@ -49,10 +48,11 @@ export default function Home() {
   const [country, setCountry] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectionError, setSelectionError] = useState("");
-  const { channels, availability, warnings, error, loading, checking, manualId, load, refreshSource, refreshingSource, sourceStates, preferenceError, availabilityError, checkAll, checkOne, playbackStarted, sourceIds, changeSources, mode, job } = useCatalog();
+  const { channels, radioChannels, availability, manualId, ownerSession, warnings, error, loading, checking, load, refreshSource, refreshingSource, sourceStates, preferenceError, availabilityError, checkAll, checkOne, sourceIds, changeSources, mode, job } = useCatalog();
   const jsonCatalog = useJsonCatalog();
   const contentSources = useContentSources();
-  const individuals = useIndividualCatalog();
+  const publicRecords = useMemo<IndividualRecord[]>(() => [], []);
+  const individuals = useIndividualCatalog(publicRecords);
   const [preparedStream, setPreparedStream] = useState<{ id: string; url: string } | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [playbackError, setPlaybackError] = useState("");
@@ -85,13 +85,8 @@ export default function Home() {
       setVodPreferencesError("");
     } catch { setVodPreferencesError("No se pudieron guardar las preferencias de fuentes originales."); }
   };
-  const localTv = useMemo(() => localTvChannels(jsonCatalog.catalog), [jsonCatalog.catalog]);
-  const sourceTv = useMemo(() => sourceTvChannels(contentSources.sources), [contentSources.sources]);
-  const individualTv = useMemo(() => individualLiveChannels(individuals.records, "live_tv"), [individuals.records]);
-  const radio = useMemo(() => radioChannels(contentSources.sources, individuals.records), [contentSources.sources, individuals.records]);
-  const localVod = useMemo(() => [...sourceVodEntries(contentSources.sources), ...individualVodEntries(individuals.records)], [contentSources.sources, individuals.records]);
-  const displayedChannels = useMemo(() => section === "radio" ? radio.channels : [...channels, ...localTv.channels, ...sourceTv.channels, ...individualTv.channels], [section, channels, localTv.channels, sourceTv.channels, individualTv.channels, radio.channels]);
-  const displayedAvailability = useMemo(() => section === "radio" ? radio.availability : { ...availability, ...localTv.availability, ...sourceTv.availability, ...individualTv.availability }, [section, availability, localTv.availability, sourceTv.availability, individualTv.availability, radio.availability]);
+  const localVod = useMemo<LocalVodEntry[]>(() => [], []);
+  const displayedChannels = useMemo(() => section === "radio" ? radioChannels : channels, [section, channels, radioChannels]);
   const [inspection, setInspection] = useState<SourceInspection | null>(null);
   const [inspecting, setInspecting] = useState(false);
   const [inspectionError, setInspectionError] = useState("");
@@ -120,7 +115,7 @@ export default function Home() {
       return section === "radio" || loading ? null : channels[0] || null;
     });
   }, [channels, displayedChannels, loading, section]);
-  const selectedChannels = useMemo(() => channels.filter(channel => selectedIds.has(channel.id)), [channels, selectedIds]);
+  const selectedChannels = useMemo(() => [...channels, ...radioChannels].filter(channel => selectedIds.has(channel.id)), [channels, radioChannels, selectedIds]);
   const toggleSelection = (id: string, selected: boolean) => {
     setSelectedIds(previous => {
       const next = new Set(previous);
@@ -192,6 +187,7 @@ export default function Home() {
             </div>
           </div>
           <OwnerAccess>
+          <AuditSummaryPanel />
           <ContentSourceSettings {...contentSources} />
           <IndividualCatalogSettings {...individuals} sources={contentSources.sources} updateSources={contentSources.update} />
           <section className="verification-panel" aria-labelledby="original-vod-title">
@@ -224,7 +220,7 @@ export default function Home() {
                 <p>{mode === "persistent" ? "El trabajo continúa en el servidor; los estados observados también se guardan en este navegador." : mode === "local" ? "La comprobación necesita esta página abierta; los resultados observados se guardan en este navegador." : "Preparando la comprobación."}</p>
               </div>
               <div className="verification-actions">
-                <button type="button" onClick={() => void checkAll(channels, true)} disabled={loading || checking || !channels.length || mode === "loading"}>
+                <button type="button" onClick={() => void checkAll([...channels, ...radioChannels], true)} disabled={loading || checking || (!channels.length && !radioChannels.length) || mode === "loading"}>
                   {checking ? "Comprobando..." : "Comprobar todos"}
                 </button>
                 <button type="button" onClick={() => {
@@ -233,7 +229,7 @@ export default function Home() {
                   void checkAll(selectedChannels);
                 }} disabled={loading || checking || mode === "loading"}>Comprobar seleccionados</button>
                 <button type="button" onClick={() => void load(true)} disabled={loading || refreshingSource !== null}>
-                  {loading ? "Actualizando..." : "Actualizar listas"}
+                  {loading ? "Actualizando..." : "Recargar catálogo"}
                 </button>
               </div>
             </div>
@@ -258,7 +254,7 @@ export default function Home() {
                     )} />
                     {source.name} · {source.kind.toUpperCase()} · {source.country || "Internacional"} · {source.category}
                   </label>
-                  <p>{sourceIds.includes(source.id) ? "Habilitada" : "Deshabilitada"} · {state ? `${state.status === "ok" ? "Importada" : "Error"} · ${state.count} elementos · ${state.updatedAt ? `Actualizada ${new Date(state.updatedAt).toLocaleString("es")}` : "Sin actualización"}` : "Sin importar"}</p>
+                  <p>{sourceIds.includes(source.id) ? "Habilitada" : "Deshabilitada"} · {state ? `${state.status === "ok" ? "Importada" : "Error"} · ${state.count} elementos · ${state.updatedAt ? `Actualizada ${new Date(state.updatedAt).toLocaleString("es")}` : "Sin actualización"}` : "Sin estado en esta vista"}</p>
                   {state && <p>Último intento: {new Date(state.checkedAt).toLocaleString("es")}</p>}
                   {state?.error && <p className="catalog-error" role="status">{state.error}</p>}
                   {source.id !== "manual" && <div className="verification-actions"><button type="button" onClick={() => void refreshSource(source.id)} disabled={loading || refreshingSource !== null}>
@@ -313,28 +309,7 @@ export default function Home() {
               </div>
               {currentChannel && (!currentChannel.managedSource || currentChannel.directPlayback || preparedStream?.id === currentChannel.id) ? (
                 <Player key={currentChannel.id} streamUrl={currentChannel.managedSource && !currentChannel.directPlayback ? preparedStream!.url : currentChannel.url} sourceType={playbackType({ url: currentChannel.url })}
-                  inspectionUrl={currentChannel.localChannel ? undefined : `/api/media-info?${new URLSearchParams({ kind: "tv", id: currentChannel.id, sources: sourceIds.join(",") })}`}
-                  onPlaybackStarted={() => {
-                    const localChannel = currentChannel.localChannel;
-                    if (localChannel && currentChannel.individualId) {
-                      individuals.update(records => records.map(record => {
-                        if (record.id !== currentChannel.individualId || !record.enabled) return record;
-                        const updated = confirmJsonChannelPlayback({ version: 2, channels: [record], review: [], rejected: [] }, record.id, currentChannel.url, new Date().toISOString());
-                        return { ...record, ...updated.channels[0] };
-                      }));
-                    } else if (localChannel && currentChannel.managedSource) {
-                      const sourceId = currentChannel.managedSource.id;
-                      contentSources.update(sources => sources.map(source => source.id !== sourceId ? source : {
-                        ...source, records: source.records.map(record => {
-                          if (record.channel.id !== localChannel.id || record.missing || !source.enabled) return record;
-                          const updated = confirmJsonChannelPlayback({ version: 2, channels: [record.channel], review: [], rejected: [] }, localChannel.id, currentChannel.url, new Date().toISOString());
-                          return { ...record, channel: updated.channels[0] };
-                        }),
-                      }));
-                    } else if (localChannel) {
-                      jsonCatalog.update(catalog => confirmJsonChannelPlayback(catalog, localChannel.id, currentChannel.url, new Date().toISOString()));
-                    } else playbackStarted(currentChannel.id);
-                  }} />
+                  inspectionUrl={currentChannel.localChannel ? undefined : `/api/media-info?${new URLSearchParams({ kind: "tv", id: currentChannel.id, sources: sourceIds.join(",") })}`} />
               ) : (
                 <div className="player-placeholder" role="status">{playbackError || (preparing ? "Preparando reproducción..." : loading ? "Cargando canal..." : "Selecciona un canal para comenzar a ver.")}</div>
               )}
@@ -350,18 +325,18 @@ export default function Home() {
 
             <ChannelList
               channels={displayedChannels}
-              availability={displayedAvailability}
               onSelect={selectChannel}
-              onCheck={channel => void checkOne(channel)}
               currentId={currentChannel?.id || ""}
               search={search}
-              loading={section === "radio" ? false : loading}
-              checking={checking}
-              manualId={manualId}
+              loading={loading}
               country={country}
               onCountryChange={setCountry}
               selectedIds={selectedIds}
               onToggleSelection={toggleSelection}
+              ownerSession={ownerSession}
+              availability={availability}
+              onCheck={channel => void checkOne(channel)}
+              manualId={manualId}
             />
           </div>
           </> : <VodSection search={search} view={section} localItems={localVod} disabledOriginalViews={disabledVodViews} />}

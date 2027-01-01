@@ -1,7 +1,3 @@
-import liveTvSeed from '../../../data/live-tv.json';
-import moviesSeed from '../../../data/movies.json';
-import seriesSeed from '../../../data/series.json';
-import radioSeed from '../../../data/radio.json';
 import { createChannelForReview, parseJsonChannel } from './jsonChannel';
 import type { JsonChannel } from './jsonChannel';
 import { sourceUrl } from './contentSources';
@@ -36,6 +32,7 @@ export function parseIndividualRecord(value: unknown, imported = false): Individ
   if (imported && (!('enabled' in value) || typeof value.enabled !== 'boolean')) throw new Error('La habilitación del contenido no es válida.');
   const channel = imported ? createChannelForReview(value) : parseJsonChannel(value);
   sourceUrl(channel.streamUrl);
+  channel.streamAlternatives?.forEach(alternative => sourceUrl(alternative.url));
   if (channel.logo) sourceUrl(channel.logo);
   const format = detectIndividualFormat(channel.streamUrl);
   const metadata = channel.metadata;
@@ -63,10 +60,6 @@ export function readIndividualFile(raw: string, imported = false): IndividualFil
   if (records.some(record => record.type !== data.type)) throw new Error('El catálogo contiene tipos de contenido diferentes.');
   if (new Set(records.map(record => record.id)).size !== records.length) throw new Error('El catálogo contiene identificadores repetidos.');
   return { version: 1, type: data.type, records };
-}
-
-export function initialIndividuals(): IndividualRecord[] {
-  return [liveTvSeed, moviesSeed, seriesSeed, radioSeed].flatMap(seed => readIndividualFile(JSON.stringify(seed), true).records);
 }
 
 export function readIndividuals(raw: string | null): IndividualRecord[] {
@@ -115,9 +108,13 @@ export function individualLiveChannels(records: IndividualRecord[], type: 'live_
   const availability = { ...projected.availability };
   const channels = projected.channels.map(channel => {
     const id = `individual:${channel.localChannel!.id}`;
-    availability[id] = availability[channel.id];
-    delete availability[channel.id];
-    return { ...channel, id, alternatives: [{ ...channel.alternatives[0], id }], managedSource: { id: channel.localChannel!.source.id, name: channel.localChannel!.source.id }, individualId: channel.localChannel!.id };
+    const alternatives = channel.alternatives.map((alternative, index) => {
+      const alternativeId = index === 0 ? id : `${id}:${index}`;
+      availability[alternativeId] = availability[alternative.id];
+      delete availability[alternative.id];
+      return { ...alternative, id: alternativeId };
+    });
+    return { ...channel, id, alternatives, managedSource: { id: channel.localChannel!.source.id, name: channel.localChannel!.source.id }, individualId: channel.localChannel!.id };
   });
   return { channels, availability };
 }

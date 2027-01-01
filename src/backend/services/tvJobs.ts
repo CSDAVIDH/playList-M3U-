@@ -2,7 +2,7 @@ import 'server-only';
 
 import { randomUUID } from 'node:crypto';
 import { Client, Receiver } from '@upstash/qstash';
-import { checkStream } from './checkStream';
+import { checkRecoveredStream } from './checkRecoveredStream';
 import { acquireCheck, acquireItemCheck, redisCommand, releaseCheck, releaseItemCheck } from '../integrations/redis';
 import type { JobResult, JobStatus, TvJob } from '../../shared/types/tvJobs';
 
@@ -182,7 +182,7 @@ redis.call('EXPIRE', KEYS[6], ARGV[6])
 return processed
 `;
 
-async function checkItem(item: JobItem): Promise<JobResult> {
+async function checkItem(item: JobItem, check: typeof checkRecoveredStream): Promise<JobResult> {
   const token = randomUUID();
   const cacheKey = `m3ua:availability:${item.id}`;
   if (!await acquireItemCheck(cacheKey, token)) throw new Error('Canal ocupado.');
@@ -190,7 +190,7 @@ async function checkItem(item: JobItem): Promise<JobResult> {
   try {
     lease = await acquireCheck(token);
     if (!lease) throw new Error('Límite de comprobaciones alcanzado.');
-    const result = await checkStream(item.url);
+    const result = await check(item.url, item.id);
     await redisCommand('SET', cacheKey, JSON.stringify(result), 'EX', result.status === 'active' ? 900 : result.status === 'inactive' ? 3600 : 120);
     return { id: item.id, result };
   } finally {
@@ -199,7 +199,7 @@ async function checkItem(item: JobItem): Promise<JobResult> {
   }
 }
 
-export async function runTvBatch(id: string, offset: number, generation: number): Promise<void> {
+export async function runTvBatch(id: string, offset: number, generation: number, check = checkRecoveredStream): Promise<void> {
   const key = keys(id);
   const token = randomUUID();
   if (await redisCommand('SET', key.lock, token, 'NX', 'PX', 55000) !== 'OK') throw new Error('Trabajo ocupado.');
@@ -219,7 +219,7 @@ export async function runTvBatch(id: string, offset: number, generation: number)
       const size = Number.isInteger(configured) ? Math.min(2, Math.max(1, configured)) : 2;
       const batch = chunk.slice(offset % chunkSize, offset % chunkSize + size);
       if (!batch.length) throw new Error('Lote vacío.');
-      const results = await Promise.all(batch.map(checkItem));
+      const results = await Promise.all(batch.map(item => checkItem(item, check)));
       const processed = await redisCommand<number>('EVAL', commitScript, 6, key.lock, key.meta, key.results, activeKey, key.items, latestKey,
         token, offset, JSON.stringify(results), new Date().toISOString(), id, ttl, generation);
       if (!processed) throw new Error('No se pudo confirmar el lote.');

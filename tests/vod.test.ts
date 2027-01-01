@@ -9,7 +9,7 @@ import { createVodSession, hasVodSession, openVodUrl, rewriteVodPlaylist, sealVo
 import { referenceFingerprint, resolveVodReference, serveVodMedia, VodMediaError } from '../src/backend/services/vodMedia';
 import { mediaErrorDetail, playbackType, samplePlaybackType } from '../src/shared/playbackFormat';
 import { holdResponse } from '../src/backend/services/holdResponse';
-import { GET as inspectMedia } from '../app/api/media-info/route';
+import { GET as inspectMedia } from '../src/backend/controllers/media-info';
 
 test('clasifica declaraciones, MIME, extensiones y muestras sin adivinar URLs ambiguas', () => {
   assert.equal(playbackType({ declared: 'hls', mime: 'video/mp4', url: 'https://example.test/a.mp4' }), 'hls');

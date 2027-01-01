@@ -313,7 +313,7 @@ test('procesa un lote, confirma sus resultados y programa el siguiente', async (
     }
     throw new Error('Comando inesperado');
   };
-  await runTvBatch(id, 0, 0);
+  await runTvBatch(id, 0, 0, async () => ({ status: 'unknown', detail: 'Sin confirmar', checkedAt: '2026-01-01' }));
   assert.equal(committed, 1);
   assert.equal(published, 1);
 }));
@@ -334,7 +334,7 @@ test('último lote finaliza sin publicar otro mensaje', async () => fixture(asyn
     if (command[0] === 'ZREM' || command[0] === 'EVAL') return response(1);
     throw new Error('Comando inesperado');
   };
-  await runTvBatch(id, 0, 0);
+  await runTvBatch(id, 0, 0, async () => ({ status: 'unknown', detail: 'Sin confirmar', checkedAt: '2026-01-01' }));
   assert.equal(published, false);
 }));
 

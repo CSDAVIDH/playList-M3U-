@@ -4,7 +4,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 
 const directory = mkdtempSync(path.join(tmpdir(), 'm3ua-tests-'));
-const tests = ['catalog', 'vod', 'tvJobs'];
+const tests = ['catalog', 'vod', 'tvJobs', 'postgres', 'catalogReconciliation', 'sourceSnapshots', 'auditPrivacy'];
 try {
   const compile = spawnSync(process.execPath, [
     require.resolve('typescript/bin/tsc'),
@@ -17,6 +17,9 @@ try {
   else {
     const run = spawnSync(process.execPath, [
       '--conditions=react-server', '--test', ...tests.map(name => path.join(directory, 'tests', `${name}.test.js`)),
+      path.join(process.cwd(), 'tests', 'iptvAudit.test.cjs'),
+      path.join(process.cwd(), 'tests', 'classifySourceStaging.test.cjs'),
+      path.join(process.cwd(), 'tests', 'postgresqlPlaybackDesign.test.cjs'),
     ], {
       stdio: 'inherit',
       env: { ...process.env, NODE_PATH: [path.join(process.cwd(), 'node_modules'), process.env.NODE_PATH].filter(Boolean).join(path.delimiter) },

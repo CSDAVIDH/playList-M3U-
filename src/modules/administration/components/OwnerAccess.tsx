@@ -1,7 +1,7 @@
 'use client';
 
 import type { FormEvent, ReactNode } from 'react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 type Props = { children: ReactNode };
 type AccessState = 'checking' | 'unconfigured' | 'signed-out' | 'authenticated' | 'unavailable';
@@ -15,6 +15,15 @@ export default function OwnerAccess({ children }: Props) {
   const [now, setNow] = useState(0);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const announcedSession = useRef(false);
+
+  const announceSession = useCallback((authenticated: boolean) => {
+    if (announcedSession.current === authenticated) return;
+    announcedSession.current = authenticated;
+    window.dispatchEvent(new CustomEvent('m3ua:admin-session-changed', { detail: authenticated }));
+  }, []);
+
+  useEffect(() => () => announceSession(false), [announceSession]);
 
   const refreshSession = useCallback(async () => {
     try {
@@ -25,11 +34,13 @@ export default function OwnerAccess({ children }: Props) {
         throw new Error('Respuesta inválida del servidor.');
       }
       setState(!body.configured ? 'unconfigured' : body.authenticated ? 'authenticated' : 'signed-out');
+      announceSession(body.configured && body.authenticated);
     } catch {
       setState('unavailable');
+      announceSession(false);
       setError('No se pudo verificar el acceso. Comprueba la conexión e inténtalo de nuevo.');
     }
-  }, []);
+  }, [announceSession]);
 
   useEffect(() => {
     void refreshSession();
@@ -76,6 +87,7 @@ export default function OwnerAccess({ children }: Props) {
       }
       if (body.authenticated !== true) throw new Error('El servidor no confirmó la sesión.');
       setState('authenticated');
+      announceSession(true);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'No se pudo iniciar sesión.');
     } finally {
@@ -96,6 +108,7 @@ export default function OwnerAccess({ children }: Props) {
       setCode('');
       setShowCode(false);
       setState('signed-out');
+      announceSession(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'No se pudo cerrar sesión.');
     } finally {

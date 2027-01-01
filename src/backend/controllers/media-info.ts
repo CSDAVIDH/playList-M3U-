@@ -9,6 +9,10 @@ import { acquireLocal, allowLocal } from '../services/localLimits';
 import { isTvSourceId, tvSources } from '../../modules/tv/tvSources';
 import { isInformationalVod } from '../../shared/vodModel';
 
+export function publicMediaFormat(body: Uint8Array, mime?: string) {
+  return { type: samplePlaybackType(body, mime) };
+}
+
 export async function GET(request: Request) {
   if (!allowLocal('media-info', 120, 60_000)) return NextResponse.json({ error: 'Demasiadas consultas de formato.', code: 'rate_limit' }, { status: 429 });
   const params = new URL(request.url).searchParams;
@@ -28,21 +32,19 @@ export async function GET(request: Request) {
     if (!url) return NextResponse.json({ error: 'Contenido no encontrado.', code: 'not_found' }, { status: 404 });
     const response = await getRemote(url, AbortSignal.timeout(8000), 4096, undefined, 0, undefined, undefined, { connectTimeoutMs: 5000, honorRetryAfter: true });
     if (response.status !== 200 && response.status !== 206) {
-      const retry = response.headers?.['retry-after'];
-      return NextResponse.json({ error: 'No se pudo consultar el formato del origen.', code: 'upstream_http', upstreamStatus: response.status },
-        { status: response.status === 429 || response.status === 503 ? response.status : 502, headers: typeof retry === 'string' && retry.length <= 128 ? { 'Retry-After': retry } : undefined });
+      return NextResponse.json({ error: 'No se pudo consultar el formato del origen.' }, { status: 502 });
     }
     if (response.status === 206 && !/^bytes 0-\d+\/(?:\d+|\*)$/i.test(String(response.headers?.['content-range'] || ''))) {
-      return NextResponse.json({ error: 'El origen devolvió un rango inicial inválido.', code: 'invalid_range' }, { status: 502 });
+      return NextResponse.json({ error: 'No se pudo consultar el formato del origen.' }, { status: 502 });
     }
     const rawMime = response.headers?.['content-type']?.split(';')[0].trim().toLowerCase();
     const mime = rawMime && /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(rawMime) ? rawMime : undefined;
-    return NextResponse.json({ type: samplePlaybackType(response.body, mime), mime, upstreamStatus: response.status }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json(publicMediaFormat(response.body, mime), { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     const code = error instanceof Error && error.name === 'AbortError' ? 'timeout'
       : error instanceof Error && 'code' in error && typeof error.code === 'string' && ['ENOTFOUND', 'EAI_AGAIN'].includes(error.code) ? 'dns'
         : 'connection';
     console.error('Consulta de formato fallida:', code);
-    return NextResponse.json({ error: 'No se pudo consultar el formato; puedes elegirlo manualmente.', code }, { status: 502 });
+    return NextResponse.json({ error: 'No se pudo consultar el formato; puedes elegirlo manualmente.' }, { status: 502 });
   } finally { release(); }
 }

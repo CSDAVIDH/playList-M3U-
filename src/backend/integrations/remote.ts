@@ -48,7 +48,7 @@ export type RemoteResponse = {
   truncated?: boolean;
 };
 
-export async function getRemote(target: string, upstreamSignal: AbortSignal, limit: number, range?: string, redirects = 0, allowedHosts?: readonly string[], extraHeaders?: Readonly<Record<string, string>>, options?: { connectTimeoutMs?: number; honorRetryAfter?: boolean }): Promise<RemoteResponse> {
+export async function getRemote(target: string, upstreamSignal: AbortSignal, limit: number, range?: string, redirects = 0, allowedHosts?: readonly string[], extraHeaders?: Readonly<Record<string, string>>, options?: { connectTimeoutMs?: number; honorRetryAfter?: boolean; onRedirect?: (status: number, from: string, to: string) => void }): Promise<RemoteResponse> {
   const connection = new AbortController();
   const timer = options?.connectTimeoutMs ? setTimeout(() => connection.abort(), options.connectTimeoutMs) : undefined;
   const signal = timer ? AbortSignal.any([upstreamSignal, connection.signal]) : upstreamSignal;
@@ -118,7 +118,9 @@ export async function getRemote(target: string, upstreamSignal: AbortSignal, lim
     request.end();
   });
   if (result.status >= 300 && result.status < 400 && result.location) {
-    return getRemote(new URL(result.location, url).href, upstreamSignal, limit, range, redirects + 1, allowedHosts, extraHeaders, options);
+    const destination = new URL(result.location, url).href;
+    options?.onRedirect?.(result.status, url.href, destination);
+    return getRemote(destination, upstreamSignal, limit, range, redirects + 1, allowedHosts, extraHeaders, options);
   }
   if (options?.honorRetryAfter && (result.status === 429 || result.status === 503)) {
     const header = result.headers?.['retry-after'];
