@@ -92,7 +92,7 @@ export default function Home() {
                 <span className="live-badge"><span /> EN VIVO</span>
               </div>
               {currentChannel ? (
-                <Player key={currentChannel.id} streamUrl={currentChannel.url} sourceType={playbackType({ url: currentChannel.url })}
+                <Player key={currentChannel.id} channelId={currentChannel.id} streamUrl={currentChannel.url} sourceType={playbackType({ url: currentChannel.url })}
                   onPlaybackStarted={() => playbackStarted(currentChannel.id)} />
               ) : (
                 <div className="player-placeholder" role="status">{loading ? "Cargando canal..." : "Selecciona un canal para comenzar a ver."}</div>

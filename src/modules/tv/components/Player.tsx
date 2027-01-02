@@ -7,6 +7,7 @@ import type { PlaybackType } from '../../../shared/playbackFormat';
 
 type Props = {
   streamUrl: string;
+  channelId?: string;
   sourceType?: PlaybackType;
   inspectionUrl?: string;
   resumeAt?: number;
@@ -23,12 +24,16 @@ function noRateLimitRetries(policy: LoadPolicy): LoadPolicy {
   } } };
 }
 
-export default function Player({ streamUrl, sourceType = 'unknown', inspectionUrl, resumeAt = 0, onProgress, onPlaybackStarted }: Props) {
+export default function Player({ streamUrl: originalUrl, channelId, sourceType = 'unknown', inspectionUrl, resumeAt = 0, onProgress, onPlaybackStarted }: Props) {
+  const [compatible, setCompatible] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [resumeWarning, setResumeWarning] = useState('');
   const [resolvedType, setResolvedType] = useState<PlaybackType>(sourceType);
+  const streamUrl = compatible && channelId
+    ? `/api/stream?id=${encodeURIComponent(channelId)}${resolvedType === 'hls' ? '&hls=1' : ''}`
+    : originalUrl;
   const [inspecting, setInspecting] = useState(sourceType === 'unknown' && !!inspectionUrl);
   const pendingResume = useRef(resumeAt > 0);
   const lastProgress = useRef(0);
@@ -111,7 +116,9 @@ export default function Player({ streamUrl, sourceType = 'unknown', inspectionUr
         if (cancelled || data.details === Hls.ErrorDetails.INTERNAL_ABORTED) return;
         if (data.fatal) {
           setLoading(false);
-          setError('No se pudo reproducir el contenido. Inténtalo de nuevo más tarde.');
+          setError(compatible
+            ? 'No se pudo reproducir con la conexión compatible. Comprueba su configuración o prueba la conexión directa.'
+            : 'No se pudo reproducir el contenido. Inténtalo de nuevo más tarde.');
         }
       });
 
@@ -123,7 +130,7 @@ export default function Player({ streamUrl, sourceType = 'unknown', inspectionUr
     setLoading(false);
     setError('El navegador no admite este formato.');
     return () => { cancelled = true; };
-  }, [streamUrl, resolvedType]);
+  }, [streamUrl, resolvedType, compatible]);
 
   const resume = (video: HTMLVideoElement, finalAttempt: boolean) => {
     if (!pendingResume.current) return;
@@ -178,11 +185,17 @@ export default function Player({ streamUrl, sourceType = 'unknown', inspectionUr
           const code = event.currentTarget.error?.code;
           if (!code || code === 1) return;
           setLoading(false);
-          setError(code === 2 ? 'Error de red al cargar el vídeo.'
+          setError(code === 2
+            ? compatible ? 'Error de red en la conexión compatible. Comprueba su configuración o prueba la conexión directa.' : 'Error de red al cargar el vídeo.'
             : code === 3 ? 'El navegador no pudo decodificar el vídeo o el audio.'
               : 'No se pudo abrir el contenido; comprueba el formato y la conexión.');
         }}
       />
+      {channelId && <div className="player-format">
+        <button type="button" onClick={() => setCompatible(value => !value)}>
+          {compatible ? 'Usar conexión directa' : 'Usar conexión compatible'}
+        </button>
+      </div>}
       {resolvedType === 'unknown' && <div className="player-format">
         <p>{inspecting ? 'Comprobando formato...' : 'Formato sin confirmar. Elige cómo intentar la reproducción:'}</p>
         <button type="button" onClick={() => { setInspecting(false); setResolvedType('file'); }}>Probar archivo</button>
