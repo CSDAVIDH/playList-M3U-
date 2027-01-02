@@ -1,6 +1,0 @@
-{
-  "/page": "app/page.js",
-  "/api/admin/session/route": "app/api/admin/session/route.js",
-  "/api/catalog/route": "app/api/catalog/route.js",
-  "/api/vod/catalog/route": "app/api/vod/catalog/route.js"
-}

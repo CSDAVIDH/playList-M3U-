@@ -1,0 +1,36 @@
+// Broadcasters identified by hand, used only when a record carries no country field, identifier suffix or country label.
+// Patterns match the whole station name without accents, in lower case. Leave doubtful stations out.
+export const stationCountries: Record<string, RegExp[]> = {
+  AD: [/^andorra musica$/, /^radio nacional d'andorra$/],
+  AR: [/^canal 26$/, /^camaras de villa gesell\b.*$/],
+  AT: [/^servustv\b.*$/],
+  BE: [/^tomorrowland radio$/],
+  CA: [/^super simple songs$/, /^gusto tv\b.*$/],
+  CH: [/^radio swiss jazz$/],
+  CL: [/^energeek (fan|retro) (hd|sd)$/],
+  EH: [/^rasd tv$/],
+  ES: [
+    /^\+(24|tdp)$/, /\(rtve\)$/, /^(24h|la [12]|senado|teledeporte)$/, /^rne accesible$/, /^radio (3|5|nacional|clasica|exterior) rne( espana)?$/, /^radio (3|5|nacional) rne\b.*$/, /^radio (clasica|exterior) rne$/,
+    /^tve internacional\b.*$/, /^star tve europa$/, /^(clan|sx3|esport3|3catinfo|tv3 cat)( geo)?( cat)?$/, /^etb deportes\b.*$/, /^infantil \(canal extremadura\)$/,
+    /^(islas canarias tv|tv canaria net|el toro tv|solidaria tv|real madrid tv|top barca|verbena tv|cetelmon tv espana sd|rtv diocesana toledo espana)$/,
+    /^onda madrid( deportes)?$/, /^(real betis|sevilla fc|ud almeria|valencia cf) radio$/, /^radio osasuna$/,
+    /^(cope|cadena 100|cadena dial|cadena ser|canal fiesta radio|canal sur radio|catalunya radio|dial baladas|dial latino|europa fm|flaix fm|flaixbac|hit fm|kiss fm)$/,
+    /^los40( classic| dance| urban)?$/, /^loca fm\b.*$/, /^mdt radio\b.*$/, /^babyradio\b.*$/, /^mariskalrock radio$/, /^(megastar fm|melodia fm|onda cero|rac ?105|rac1)$/,
+    /^(radio euskadi|radio galega|radio marca|radio maria|radio teletaxi|radio nacional|radiole|rock fm|esradio)$/, /^¡hola! play$/,
+  ],
+  FR: [/^radio francia internacional$/, /^qwesttv\b.*$/],
+  GB: [/^reuters now$/, /^don't tell the bride\b.*$/],
+  IN: [/^india today en$/],
+  IT: [/^sportitalia it$/],
+  MO: [/^teledifusao de macau\b.*$/],
+  MX: [/^maria vision espana y mexico$/, /^mexico travel channel$/],
+  OM: [/^oman tv ar$/],
+  RU: [/^tv brics \| legenda em ingles$/],
+  KR: [/^arirang world tv\b.*$/],
+  SM: [/^san marino rtv it$/],
+  US: [
+    /^cbn\b.*$/, /^awe encore\b.*$/, /^black news channel\b.*$/, /^miami tv\b.*$/, /^(hollywire|tastemade( en)?|bloomberg originals en)$/,
+    /^akc tv dogs en$/, /^cnn internacional$/, /^yahoo finance\b.*$/,
+  ],
+  VE: [/^agrotendencia$/],
+};

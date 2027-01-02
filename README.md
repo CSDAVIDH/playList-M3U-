@@ -1,152 +1,26 @@
 # M3UA
 
-M3UA es una plataforma pública y gratuita de streaming con TV, radio y catálogos informativos de películas y series. TV y radio utilizan candidatos de los catálogos JSON locales, sin descargar las listas originales en cada visita. Los candidatos están pendientes de comprobación y pueden no reproducirse. Películas y series conservan títulos, procedencia y relaciones, pero no se reproducen desde M3UA. La promoción de varios servicios externos y los espacios publicitarios se consideran para una etapa futura; esta versión no integra anuncios, pagos ni enlaces comerciales.
+Aplicación gratuita para explorar y reproducir TV en directo, TV 24/7 y radio online. No tiene cuentas, base de datos ni variables de entorno.
 
-## Configuración
-
-La consulta y reproducción de las fuentes originales de TV no requieren cuentas ni variables administrativas. Las fuentes personales de TV añadidas requieren `VOD_PROXY_SECRET` en el servidor para preparar la reproducción; las películas y series son solo informativas. Redis y QStash son opcionales; sin ellos las comprobaciones usan límites y caché locales por instancia y el progreso no sobrevive a una recarga. No incluyas credenciales en el código ni las expongas al navegador.
-
-La página de Configuración y sus controles de catálogo solo se muestran tras iniciar sesión como propietario. Configura en el servidor `ADMIN_ACCESS_CODE_HASH`, `ADMIN_SESSION_SECRET` (mínimo 32 caracteres), `APP_PUBLIC_URL` y `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN`. En producción, `APP_PUBLIC_URL` debe ser el origen HTTPS público. Para desarrollo local se permite HTTP únicamente en loopback. Redis se usa para limitar intentos y revocar sesiones; si no está disponible, la administración falla cerrada. La cookie de sesión es HttpOnly, SameSite Strict, Secure en producción y expira a las ocho horas. No guardes estas credenciales en el repositorio ni en el navegador.
-
-Para generar `ADMIN_ACCESS_CODE_HASH`, ejecuta `node scripts/generate-admin-code-hash.cjs` en una terminal privada y escribe el código dos veces; no se muestra en pantalla ni se pasa como argumento. Introduce el valor generado en el gestor de secretos del servidor, sin guardarlo en el repositorio. Usa un código alfanumérico ASCII aleatorio de al menos 20 caracteres: el mínimo admitido es 8, pero un código corto o predecible es considerablemente más fácil de adivinar si se filtra el hash. El formato usa scrypt (N=32768, r=8, p=3), una sal aleatoria de 16 bytes y un hash de 32 bytes. No hay código predeterminado.
-
-El acceso anterior mediante `ADMIN_ACCESS_USERNAME` y `ADMIN_ACCESS_PASSWORD` deja de estar disponible; retira esas variables del despliegue. Para invalidar inmediatamente las sesiones existentes al migrar o cambiar el código, rota también `ADMIN_SESSION_SECRET` en todas las instancias. Configura el mismo hash y secreto en todas ellas.
-
-El inicio y cierre de sesión usan `/api/admin/session`; los trabajos de TV y el análisis administrativo de fuentes requieren sesión comprobada en el servidor. Los trabajadores de QStash verifican firmas y no aceptan la cookie administrativa como sustituto. Los visitantes no necesitan cuenta para consultar o reproducir contenido público.
-
-El límite de acceso es de 20 intentos por minuto en Redis. `GET /api/admin/session` solo informa si la administración está configurada y si la sesión actual es válida; no entrega datos del catálogo. `GET/POST /api/admin/tv-jobs`, `POST /api/admin/tv-jobs/retry` y `POST /api/admin/sources/free-codecs` comprueban la sesión en el servidor. Las rutas públicas de importación de fuentes no escriben datos persistentes en el servidor.
-
-Opcionalmente, `STREAM_CHECK_TIMEOUT_MS` configura el tiempo máximo total por canal, entre 2000 y 12000 ms (8000 ms por defecto). Inicia la aplicación con `npm run dev` y comprueba la compilación con `npm run build`.
-
-### Desarrollo y arquitectura
-
-Instala las dependencias con `npm ci`; ejecuta `npm run dev`, `npm test`, `npx tsc --noEmit`, `npm run check:architecture` y `npm run build`. Consulta [la estructura y los límites de módulos](docs/architecture/PROJECT_STRUCTURE.md) antes de modificar la aplicación. La configuración administrativa es opcional para navegar, pero requiere las variables de servidor indicadas arriba para usar el panel.
-
-La [preparación de PostgreSQL](docs/postgresql.md) describe la instancia Docker
-aislada, la conexión Neon, sus restricciones y el respaldo del almacenamiento
-local. Los catálogos todavía no se han migrado a PostgreSQL.
-
-### Clasificación de auditorías IPTV
-
-Con Node.js 22.13 o posterior y `node:sqlite` disponible, `node scripts/classify-iptv-audit.cjs /ruta/a/auditoria.sqlite` clasifica los metadatos de una base de auditoría existente que contenga la tabla `occurrences`. No descarga listas ni comprueba reproducciones. Guarda los resultados en lotes de 500, conserva las comprobaciones anteriores y reanuda las entradas que faltan. La vista `audit_source_progress_v1` resume entradas por fuente y `audit_url_classifications_v1` muestra la clasificación conservadora por URL indexada.
-
-La clasificación combina indicios de cada entrada; los conflictos y los metadatos insuficientes permanecen pendientes. Una categoría de películas o series no identifica por sí sola un contenido VOD. Este paso no identifica emisoras únicas, no acredita permisos ni modifica o publica los catálogos JSON. La base anterior solo contiene hashes de las URLs y metadatos parciales: recuperar las direcciones originales puede requerir volver a obtener las listas. Los registros de `occurrences` deben permanecer inmutables; una actualización de fuente necesita una nueva instantánea para no invalidar clasificaciones previas.
-
-### Fuentes e importación de TV
-
-En **Configuración → Fuentes de contenido**, solo disponible para el propietario autenticado, se pueden registrar listas M3U o catálogos JSON compatibles por URL o archivo y asignarlos a TV, películas, series o radio. El JSON admite un arreglo normalizado del modelo `JsonChannel` o uno de los catálogos versionados descritos abajo. La importación es manual, admite hasta 1 MiB y 1000 registros por fuente y conserva metadatos, origen y URL originales; los manifiestos HLS individuales no se importan como listas.
-
-Si una fuente de películas o series contiene ambos tipos identificados, se guarda una sola importación y cada registro se muestra en su vista correspondiente. Los contenidos ambiguos de esa fuente quedan apartados en «Contenido pendiente de clasificación» hasta que el usuario elige película o serie; esta elección no modifica su estado de disponibilidad. Una fuente de un único tipo usa el destino elegido para sus entradas sin identificar, por lo que su clasificación depende de la información suministrada. Las entradas explícitamente incompatibles con TV o con una fuente de tipo único se rechazan.
-
-Esta revisión se aplica a las fuentes locales administradas desde Configuración; no modifica la clasificación del cargador original de Cinema y RaiserYT.
-
-Al actualizar, las URL normalizadas repetidas no sobrescriben registros y se informa de los duplicados omitidos. Los registros que desaparecen se apartan para revisión; si vuelven, conservan su identificador y ediciones. Los ya clasificados conservan su clasificación manual. Deshabilitar una fuente oculta sus registros sin borrarlos. El archivo debe seleccionarse de nuevo para actualizar una fuente sin URL. Los registros ambiguos de fuentes mixtas no se exportan a un catálogo por tipo hasta que se clasifiquen.
-
-**Contenido individual** permite guardar directamente TV, películas, series o episodios y emisoras sin descargar la dirección. El formato se deduce de la extensión cuando es posible; una dirección sin extensión queda sin identificar y el reproductor permite seleccionar el formato. Las emisoras se reproducen directamente desde el navegador con el mismo reproductor, pues los flujos de audio continuos no son compatibles necesariamente con los límites del proxy VOD. Pueden requerir CORS, HTTPS y códecs compatibles; registrar una URL no confirma su reproducción.
-
-Los catálogos iniciales se encuentran en `data/live-tv.json`, `data/movies.json`, `data/series.json` y `data/radio.json`. TV y radio contienen candidatos de la auditoría; películas y series siguen vacíos. Radio Fides permanece deshabilitada. Cada archivo tiene la forma `{"version":1,"type":"live_tv","records":[]}`, cambiando `type` por `movies`, `series` o `radio`. Cada registro conserva los campos del modelo `JsonChannel` y añade `type` y `format`; `provenance` y `streamAlternatives` pueden conservar varias procedencias y direcciones. La declaración de autorización del propietario no acredita una comprobación independiente por canal. Las exportaciones por tipo incluyen también los registros de fuentes locales; los apartados para revisión o pertenecientes a fuentes deshabilitadas se exportan deshabilitados. La aplicación desplegada no escribe archivos del proyecto.
-
-El catálogo público de TV se sirve desde `data/live-tv.json` y respeta la selección de fuentes. La radio combina `data/radio.json` con las fuentes locales del navegador. La actualización de una fuente de TV desde la interfaz vuelve a leer el catálogo incorporado; no actualiza la lista remota ni la auditoría. Los catálogos son parciales, no reflejan todas las listas y conservan sus candidatos como pendientes; no equivalen a pruebas reales de reproducción ni a una validación de producción.
-
-Los cambios se guardan en `localStorage` (`m3ua:individual-content:v1`) y se combinan con los datos iniciales por ID. La importación de catálogos individuales admite hasta 5 MiB y 4000 registros y está sujeta a la cuota local del navegador; los límites de las listas de fuentes son menores. La importación no sobrescribe coincidencias por ID o URL normalizada: informa cuántas se omitieron. La pantalla muestra posibles duplicados ya existentes. Al importar, se conserva la habilitación, pero se reinician a `pending` las comprobaciones y se descartan permisos de redistribución declarados por el archivo. Las URL con credenciales reconocibles se rechazan; esto no detecta todos los posibles secretos. No introduzcas credenciales ni enlaces privados. El almacenamiento es local a cada navegador y las escrituras simultáneas de varias pestañas no son transacciones.
-
-Estas fuentes y sus registros se guardan en `localStorage` del navegador y no se publican ni comparten. Las vistas de películas y series de las fuentes originales se pueden activar por separado sin volver a importar; una entrada presente en varias fuentes sigue visible mientras alguna vista esté habilitada. La configuración de las fuentes originales no edita sus metadatos ni sus listas. Las operaciones simultáneas entre pestañas no son transacciones y pueden entrar en conflicto.
-
-Las URLs de listas pasan por el servidor únicamente al actualizar: se comprueban DNS público, puertos y redirecciones, con un máximo de 1 MiB, 15 segundos, dos descargas simultáneas y seis actualizaciones por minuto **por instancia**. La preparación de reproducción de fuentes personales de TV está limitada por instancia; el proxy valida el destino y las redirecciones al acceder. Estos límites no son globales ni impiden todo abuso en varios despliegues. No se admiten URLs con credenciales reconocibles, pero la detección no puede identificar todos los secretos posibles: no introduzcas enlaces privados o credenciales. Configura `VOD_PROXY_SECRET` como clave aleatoria de 32 bytes en base64 en el servidor y en cada instancia de Vercel; si falta, las fuentes añadidas de TV se importan pero no pueden reproducirse. Habilitar una fuente no acredita derechos ni concede autorización de redistribución.
-
-`src/modules/catalog/jsonChannel.ts` define el modelo JSON individual. La preparación conserva el identificador original y la URL, normaliza nombre, categoría y código de país, e inicializa el estado en `pending` y los permisos y la reproducción en `false`, sin confiar en valores suministrados por la fuente. `hasPublicationRights` exige tanto licencia verificada como autorización de redistribución, pero no existe todavía un flujo de publicación: los permisos deben ser revisados por una persona autorizada y nunca aceptarse como prueba solo porque el JSON los declare. La validación de la URL no sustituye las protecciones SSRF del servidor.
-
-En Configuración, dentro de las herramientas avanzadas, «Catálogo JSON local — revisión» admite un arreglo JSON normalizado o un archivo M3U autorizado, de hasta 1 MiB y 1000 registros entre aprobados, pendientes y rechazados. La M3U requiere indicar una fuente y conserva nombre, URL, `tvg-id` y atributos originales. La revisión identifica IDs, IDs originales y URLs normalizadas coincidentes; nombres similares del mismo país con URLs distintas son posibles alternativas, nunca fusiones automáticas. La comparación de nombres ignora diferencias de tildes, guiones y algunas etiquetas de calidad. Los registros pueden aceptarse, rechazarse o devolverse a revisión. Al aceptar se habilitan únicamente en el catálogo local; la ficha permite editar metadatos o deshabilitarlos sin cambiar la URL, y conserva las últimas 30 modificaciones por canal.
-
-Los registros y URLs se guardan en `localStorage` del navegador: sobreviven a recargas y reinicios del servidor mientras el navegador conserve sus datos, pero no se comparten entre usuarios o dispositivos ni entre instancias de Vercel. No hay persistencia distribuida ni garantías de escritura atómica simultánea entre pestañas. No se deben importar credenciales ni enlaces privados. Los canales aprobados y habilitados se muestran en la TV de ese navegador como «Importado local», separados de las listas originales; al seleccionarlos se reproducen directamente con el reproductor existente. Sus logotipos externos solo se cargan al seleccionar el canal. No se publican ni se envían a las comprobaciones del servidor, y aprobarlos no inicia su reproducción. Al confirmarse `playing`, su estado pasa a activo y se guarda la última reproducción sin fingir una comprobación. Si el formato es ambiguo, se elige manualmente entre archivo y HLS. El catálogo no confiere derechos: los permisos declarados por el cliente no son prueba de autorización. No hay integración API ni importación desde 1000IPTV; la autorización y documentación siguen pendientes.
-
-La navegación de TV agrupa cada canal una sola vez: un código ISO 3166-1 identificado se muestra como país o territorio; varios códigos, valores no reconocidos, una categoría explícitamente internacional o la ausencia de país se muestran en «Variados». Se normaliza UK como GB y no se deduce el país del idioma ni del nombre de la fuente internacional. Las cantidades corresponden al catálogo cargado, antes de aplicar búsqueda o estado. Se conservan las categorías originales y todos los valores de `tvg-country`, incluidos los separados por comas o punto y coma; la clasificación depende de la información disponible y no verifica la ubicación real del canal.
-
-`src/modules/tv/tvSources.ts` contiene 40 fuentes: 27 de TV y radio, once VOD y dos especiales. Las cinco fuentes de TV originales están habilitadas por defecto; las 22 añadidas deben activarse explícitamente en «Fuentes IPTV y radio». La selección se guarda en el navegador. «Actualizar fuente» importa una lista individual y «Actualizar listas» vuelve a importar las fuentes habilitadas. El estado muestra el último intento, el número de entradas y los errores; una descarga correcta no acredita disponibilidad de reproducción.
-
-Las descargas de TV usan únicamente las URLs registradas, HTTPS, validación DNS de direcciones públicas y destinos de redirección restringidos. M3U.CL permite además la redirección de `www.m3u.cl` a `m3u.cl`. Cada lista tiene un límite de 8 MiB y 15 segundos. Hay un máximo de seis descargas simultáneas por instancia y diez segundos de espera para obtener un turno. La actualización está limitada a seis solicitudes por minuto por instancia. Si una fuente falla, se informa y se conserva la última copia de esa instancia, si existe. La caché dura cinco minutos; los estados y resultados no son persistentes ni se comparten entre instancias. Una actualización grande puede superar los límites de tiempo del despliegue. Estos límites no son globales en un despliegue con varias instancias.
-
-La importación todavía no utiliza trabajos persistentes ni QStash: incluso con esas credenciales, el navegador espera la respuesta de importación y no hay progreso recuperable. La cola persistente descrita más abajo es exclusivamente para **comprobación de disponibilidad**. Algunas listas incluyen MPD, radio, HTTP u otros formatos cuya compatibilidad y reproducción no están verificadas.
-
-En una prueba real el 30 de diciembre de 2026 se importaron las 22 fuentes TV/radio añadidas junto con «Canales añadidos»: 10.180 entradas analizadas, 4.924 canales agrupados y 5.033 URLs distintas. La diferencia incluye 5.147 entradas con URL repetida y 109 URLs alternativas agrupadas por `tvg-id`. La prueba usó una instancia local sin Redis ni QStash; los datos quedaron en su caché temporal, no se verificó la reproducción y las cifras pueden cambiar cuando cambien las listas. El aislamiento de una fuente defectuosa se probó por separado mediante un fallo DNS simulado en la suite.
-
-En «Fuentes IPTV registradas» se consultan las fuentes VOD y especiales pendientes. La acción «Analizar lista» para Free-Codecs descarga únicamente esa URL fija en el servidor, con HTTPS, destino y redirecciones restringidos al host autorizado, validación de direcciones públicas y un límite de 512 KiB y 15 segundos. Solo cuenta las entradas HTTP válidas, títulos, portadas y URL duplicadas dentro de la propia lista; no incorpora contenidos, compara con Cinema ni comprueba enlaces de reproducción. El resultado se muestra durante la sesión de la página y se pierde al recargar. Las nuevas fuentes VOD y DangoPlayer no se pueden habilitar desde esta sección.
-
-En una comprobación real del 30 de diciembre de 2026, Free-Codecs respondió con una lista M3U de 82.955 bytes: 360 entradas HTTP válidas, 360 con título y 350 con metadatos de portada; no había URL idénticas dentro de esa lista. Una muestra de tres URLs respondió HTTP 200, 206 y 206 a una solicitud de un byte; esto no acredita disponibilidad de reproducción, derechos ni compatibilidad. No se comparó con Cinema. No se pudo confirmar autorización de reproducción o redistribución, por lo que la fuente permanece deshabilitada.
-
-Quedan pendientes la importación persistente por lotes con Redis/QStash, los estados y resultados recuperables, las alternativas VOD, las comprobaciones de accesibilidad y la verificación de autorizaciones de las fuentes VOD pendientes. Cinema y RaiserYT utilizan caché por instancia, no trabajos persistentes. No se han probado Redis ni QStash reales para importación.
-
-### Trabajos persistentes opcionales de TV
-
-Para usar la cola persistente configura en el servidor y en Vercel:
-
-- `UPSTASH_REDIS_REST_URL` y `UPSTASH_REDIS_REST_TOKEN`: credenciales de Redis de Upstash.
-- `QSTASH_TOKEN`, `QSTASH_CURRENT_SIGNING_KEY` y `QSTASH_NEXT_SIGNING_KEY`: credenciales y claves de firma de Upstash QStash.
-- `APP_PUBLIC_URL`: origen HTTPS público del despliegue, sin ruta ni barra final y accesible desde QStash. Si no está definido, se usa `VERCEL_URL` cuando Vercel lo proporciona.
-- `TV_CHECK_BATCH_SIZE`: opcional, 1 o 2 canales por lote (2 por defecto).
-
-Las credenciales administrativas no son necesarias para consultar ni reproducir TV, radio, películas o series. Configura las variables anteriores en el entorno del despliegue y vuelve a desplegar. La administración no tiene credenciales predeterminadas. Las modificaciones/importaciones de catálogos que usan almacenamiento de navegador continúan siendo locales a ese navegador; no se publican en el catálogo desplegado.
-
-El frontend inicia un trabajo y consulta `/api/admin/tv-jobs`; la cola y los resultados se guardan en Redis. QStash entrega lotes a `/api/worker/tv-check` y notifica fallos agotados a `/api/worker/tv-check/failure`. Ambas rutas verifican firma, URL y cuerpo con el SDK oficial y las dos claves de firma. Cada lote confirma su avance atómicamente; Redis limita la concurrencia y evita trabajos simultáneos. Los mensajes tienen identificadores de deduplicación y se reintentan con retraso. El progreso y los resultados del último trabajo se recuperan al recargar; vencen tras siete días sin actividad.
-
-Los trabajos fallidos pueden reintentarse mediante `POST /api/admin/tv-jobs/retry`. Esta acción retoma el cursor existente. Los inicios y reintentos están limitados y solo se permite un trabajo simultáneo. Revisa la cuota de Redis y QStash antes de comprobar miles de canales: cada lote genera mensajes y operaciones facturables. La ejecución depende de la disponibilidad de QStash, Redis y del despliegue HTTPS; un fallo de entrega agotado deja el trabajo en estado `failed`. La función del trabajador requiere hasta 30 segundos, sujeto a los límites del despliegue.
-
-### Fuente VOD y acceso
-
-El propietario ha confirmado su autorización para [Cinema.m3u](https://gist.github.com/tricolorpaulista/aab8e2f3e7d146752ac81870f26f4722) y [RaiserYT](https://gist.github.com/RaiserYT/44ad6818049969bd0dcc6507aad9782d). Que una lista sea pública no implica derechos de distribución. La casilla de la interfaz permite activar o desactivar el catálogo VOD en la sesión. Las demás fuentes VOD siguen pendientes de autorización.
-
-#### Catálogo informativo de películas y series
-
-Cinema y RaiserYT se consultan únicamente para conservar títulos, identificadores, metadatos disponibles y relaciones entre series, temporadas y episodios. No se añaden otras fuentes VOD; Wikidata se usa exclusivamente para completar metadatos. Las URL originales permanecen en las fuentes y copias de respaldo del servidor, pero no se envían en las fichas públicas; `/api/vod/media`, `/api/vod/check` y la consulta de formato rechazan películas, series y episodios. No se comprueba su disponibilidad ni se ofrece su reproducción. El cambio no edita las listas originales.
-
-Las fichas muestran únicamente datos presentes en las listas o una coincidencia exacta y única de Wikidata. Los datos estructurados de Wikidata se ofrecen bajo CC0; cada ficha enlaza la entidad y muestra atribución. No se elige entre resultados ambiguos ni se completan campos ausentes por inferencia. Las sinopsis de episodios y las portadas aparecen solo cuando la fuente aporta esos datos.
-
-El servidor descarga las revisiones fijadas de Cinema y RaiserYT y verifica sus huellas SHA-256. Para cambiar una revisión deben actualizarse juntos la URL y la huella en `src/backend/services/vodCatalog.ts`. RaiserYT usa su cabecera `#PLAYLISTV`; su descarga limita los destinos a `gist.githubusercontent.com` y comprueba las direcciones públicas y las redirecciones. Las fuentes se cargan y cachean de forma independiente durante cinco minutos. Si falla una, se informa y se conserva su última versión disponible en esa instancia, o se presenta la otra fuente; al reiniciar una instancia sin caché no hay versión anterior que recuperar. La descarga solo alimenta metadatos del catálogo informativo.
-
-En una ejecución real del cargador combinado el 30 de diciembre de 2026 se recibieron 7.848 entradas de Cinema y 84 de RaiserYT: 1.287 películas, 5.796 episodios, 846 entradas clasificadas como series y tres sin clasificar. Se identificaron 103 nombres de series. No se encontraron URLs iguales entre las entradas ya deduplicadas de ambas fuentes. Estos resultados no son persistentes y no incluyen comprobaciones de reproducción.
-
-Inicio presenta selecciones del catálogo y acceso por categorías; las secciones de películas y series tienen búsqueda y filtros independientes. Las fichas de series permiten elegir temporada y navegar entre episodios numerados. Las cuadrículas y listas de episodios se muestran progresivamente; las portadas utilizan únicamente imágenes indicadas por los metadatos de la fuente.
-
-La navegación por el catálogo informativo no requiere cuentas ni `VOD_ACCESS_PASSWORD`. Las rutas de reproducción por identificador no sirven películas, series ni episodios de Cinema o RaiserYT. La reproducción de TV original conserva sus URLs directas: no agregues credenciales privadas a fuentes públicas.
-
-El proxy VOD admite rangos individuales de hasta 3 MiB. Los segmentos `.ts` completos de hasta 16 MiB pueden transmitirse mediante rangos consecutivos de hasta 3 MiB, si el proveedor entrega un ETag fuerte y mantiene el mismo recurso y tamaño; el límite de 16 MiB cubre los segmentos Mux medidos, no garantiza compatibilidad universal. Se mantienen el máximo de 12 respuestas concurrentes por instancia y el tiempo total de 25 segundos. El proxy almacena bloques acotados, no el segmento completo; los buffers y copias adicionales, el despliegue y los clientes afectan al consumo real. Una desconexión o un fallo tardío interrumpe la respuesta. Otros segmentos grandes, orígenes sin rangos/ETag, manifiestos de más de 512 KiB, variables HLS o más de cuatro niveles de referencias pueden fallar. El tráfico consume ancho de banda, tiempo de ejecución y cuota de Vercel.
-
-El reproductor usa el formato declarado cuando está disponible y, en su defecto, las extensiones conocidas. Para un formato ambiguo, `/api/media-info` consulta únicamente un identificador del catálogo y lee hasta 4096 bytes mediante la validación de red existente; no acepta URLs arbitrarias. Si la consulta falla o no identifica el tipo, permite elegir entre archivo y HLS. Una cabecera o MIME reconocidos no garantizan la reproducción. El panel «Detalles técnicos» conserva códigos sanitizados mientras el reproductor permanece abierto, sin URLs ni credenciales. Los errores HTTP identificables del origen y `Retry-After` se propagan sin exponer su cuerpo; hls.js no reintenta automáticamente respuestas 429 o 503. Los límites de estas consultas son locales por instancia.
-
-El proxy acepta solicitudes de rango desde el inicio para manifiestos HLS solo cuando recibe el manifiesto completo. Devuelve el manifiesto reescrito como respuesta completa; los manifiestos parciales siguen rechazándose.
-
-### Comprobación manual de audio
-
-Una persona debe reproducir cada fuente autorizada, comprobar que el reproductor y el dispositivo de salida no están silenciados y escuchar directamente. Registrar para cada prueba: fuente, navegador y versión, sistema operativo, dispositivo de salida, volumen, si el tiempo avanza, resultado de escucha y errores. La presencia de una pista o de bytes decodificados no demuestra audición. Para Mux se necesita un banco local autorizado, pues no forma parte del catálogo público. La escucha de Tears of Steel, Sintel, Caminandes, Mux y RTP Bolivia continúa pendiente.
-
-## Disponibilidad
-
-Con Redis y QStash configurados, TV utiliza la cola persistente; sin ellos el navegador solicita lotes de dos mientras la página está abierta. VOD también solicita lotes desde el navegador. Las comprobaciones solo comienzan al solicitarlas. Redis, cuando está configurado, coordina un máximo de tres comprobaciones simultáneas entre instancias, evita duplicados y conserva resultados temporalmente. Sin Redis, los bloqueos, la caché, los límites de frecuencia y concurrencia son locales a cada instancia o función: no se comparten ni garantizan límites globales. La comprobación manual omite la caché. En modo local el progreso del trabajo se pierde al recargar, pero los resultados observados se guardan en el almacenamiento local del navegador y se recuperan allí; no se comparten entre dispositivos ni constituyen persistencia distribuida. Si el almacenamiento falla o está lleno, se informa en pantalla. El registro usa identificadores asociados a las URL del catálogo, sin duplicar URL que podrían contener credenciales. Para cada resultado conserva fecha, duración cuando está disponible, último éxito, número de comprobaciones consecutivas sin éxito y motivo. Una respuesta temporal o formato no reconocido cuenta como comprobación sin éxito, no como prueba de canal inactivo.
-
-La comprobación individual está limitada a 120 solicitudes por minuto y tres simultáneas por instancia o función. El proxy multimedia y las portadas también tienen límites locales; las actualizaciones y el análisis de fuentes están limitados. En producción con múltiples instancias usa además límites de tráfico del proveedor o un control distribuido. Si Redis está configurado pero falla, las comprobaciones devuelven un error explícito; no se simula persistencia.
-
-Un canal se considera **activo** cuando el servidor valida HLS y un segmento o una cabecera multimedia reconocible, o cuando el navegador confirma la reproducción con `playing`. La última reproducción confirmada se guarda en este navegador por separado de la última comprobación satisfactoria. HTTP 200/206 y la carga de metadatos no bastan.
-
-Se marca **inactivo** con dos respuestas HTTP 410 del recurso inicial en una comprobación, o tras dos comprobaciones consecutivas completas cuyos dos intentos hayan fallado con errores de conexión o DNS identificados. Esta segunda regla se calcula con el historial de este navegador; no se comparte entre dispositivos. Un fallo aislado, HTTP 429/503, un timeout que impide completar el reintento, un formato no reconocido o un error del reproductor no confirma inactividad. Los resultados inconclusos conservan el último estado válido; si no existe, el canal queda **pendiente**. Los registros antiguos sin estado válido recuperable pasan a pendiente, conservando sus fechas y motivos. La comprobación permite 5 segundos para DNS y conexión, 15 segundos en total y, si procede, un reintento tras 5 segundos. Respeta `Retry-After` de respuestas 429/503: si supera el tiempo disponible, no reintenta en esa comprobación; la pausa por host es local a la instancia. Se siguen hasta cuatro redirecciones.
-
-Para evitar solicitudes a redes privadas, se admiten únicamente destinos públicos HTTP/HTTPS en los puertos 80 y 443; cada redirección y segmento se validan de nuevo. Otros puertos quedan sin confirmar. La verificación desde el servidor no garantiza la reproducción en el navegador: pueden afectar CORS, restricciones geográficas, códecs, caducidad del flujo o bloqueo de reproducción automática.
-
-El catálogo muestra todos los canales por defecto, incluidos los pendientes; los filtros permiten consultar cada estado. La leyenda y los contadores consideran el enlace principal de cada canal, salvo el enlace alternativo seleccionado actualmente. La comprobación de miles de canales puede tardar mucho tiempo.
-
-En TV se agrupan las URLs idénticas y las entradas con el mismo `tvg-id`, conservando las URLs alternativas y la procedencia de cada enlace. El nombre por sí solo no basta para fusionar canales. El catálogo permite elegir y comprobar cada alternativa; las comprobaciones masivas examinan únicamente el enlace principal. Los países se infieren de los metadatos disponibles y de las listas regionales, por lo que algunos canales pueden quedar sin país.
-
-Las verificaciones de disponibilidad descritas antes para películas y series corresponden a pruebas anteriores al catálogo informativo. La interfaz actual no consulta esos enlaces ni los clasifica como disponibles o retirados.
-
-Las películas y series se clasifican con los metadatos presentes; las categorías nuevas se conservan con el nombre original y, si falta información, se usa «Sin clasificar». Las series se agrupan únicamente por nombre original idéntico y solo se muestran números de temporada y episodio cuando son explícitos. Las entradas VOD duplicadas por URL se conservan una sola vez, manteniendo la procedencia y sus metadatos originales en el servidor; URLs distintas permanecen como entradas separadas, no enlazadas como alternativas, aunque compartan título. Las portadas ausentes o inaccesibles usan una imagen genérica.
-
-## Favoritos e historial
-
-Los favoritos de películas y series se guardan en el almacenamiento local del navegador, sin URLs multimedia. El historial y el último punto de reproducción corresponden solo a vídeos reproducibles de otras fuentes; películas, series y episodios informativos no generan progreso. Los datos son propios de ese navegador y dispositivo, no se sincronizan entre dispositivos y se borran al eliminar sus datos. Si el almacenamiento está bloqueado o lleno, la interfaz muestra un error. Las fichas de series conservan temporadas y episodios numerados cuando esos datos están disponibles.
-
-## Pruebas
-
-Las pruebas usan el ejecutor integrado de Node y TypeScript ya incluido en el proyecto:
+## Uso
 
 ```sh
+npm ci
+npm run dev                  # http://localhost:3000
 npm test
+npx tsc --noEmit
+npm run check:architecture
+npm run build && npm start
 ```
+
+## Catálogos
+
+`/api/catalog` sirve exclusivamente `TV.json`, `TV_24_7.json` y `RADIO.json` de `data/delivery/final/`. Se leen sin modificarlos y deben incluirse en el repositorio que se despliega.
+
+El país de cada registro se calcula al leerlo (`src/modules/catalog/geography.ts` y `stationCountries.ts`) sin deducirlo del idioma ni del servidor.
+
+## Estados
+
+Cada canal está Pendiente hasta que se reproduce; al reproducirse queda Activo. Los estados se guardan en `localStorage` de cada navegador (`m3ua-tv-availability-v1`). Los estados Inactivo guardados anteriormente se conservan, pero la aplicación ya no ejecuta comprobaciones que marquen canales como inactivos.
+
+La estructura del código se describe en [docs/architecture/PROJECT_STRUCTURE.md](docs/architecture/PROJECT_STRUCTURE.md).

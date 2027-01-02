@@ -7,3 +7,6 @@ export type PublicStation = {
   category: string | null;
   streamUrl: string;
 };
+
+export type FinalList = 'tv' | 'tv247' | 'radio';
+export type FinalStation = PublicStation & { id: string; list: FinalList; tvgId: string | null; countryCode: string | null };

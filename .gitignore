@@ -1,4 +1,12 @@
 node_modules
 .env*
 !.env.example
-#data-cleaning/
+
+.next/
+tsconfig.tsbuildinfo
+
+# La aplicación solo lee los tres catálogos oficiales; el resto se conserva en local.
+data/delivery/final/*
+!data/delivery/final/TV.json
+!data/delivery/final/TV_24_7.json
+!data/delivery/final/RADIO.json
