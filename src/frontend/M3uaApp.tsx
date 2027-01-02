@@ -120,8 +120,11 @@ export default function Home() {
           </div>
 
           <footer className="app-footer">
-            <span><strong>M3UA<span>.</span></strong> Tu televisión, a tu manera.</span>
-            <span>HECHO PARA DISFRUTAR</span>
+            <a className="footer-credit" href="https://cvportafolio-dusky.vercel.app/pt" target="_blank" rel="noopener noreferrer">
+              <img src="/dc-techdex-logo.webp" alt="Logo de DC TechDex" width={57} height={38} />
+              <span>DHCS.dev</span>
+            </a>
+            <span className="footer-tagline">HECHO PARA DISFRUTAR</span>
           </footer>
         </main>
       </div>
